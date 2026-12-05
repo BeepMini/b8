@@ -92,6 +92,8 @@ const buildB8 = async () => {
 			}
 		);
 
+		console.log( pluginFiles );
+
 		const pluginInput = await readConcat( pluginFiles );
 
 		// Build the plugin for development
