@@ -1,0 +1,75 @@
+<!DOCTYPE html>
+<html>
+
+<head>
+	<meta charset="utf-8">
+	<title>Scripted paths</title>
+	<meta name="description" content="An actor follows a scripted path with movement, pauses and facing changes.">
+	<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+	<link rel="stylesheet" href="example.css">
+	<script src="../dist/b8.js"></script>
+	<script>
+		// The route returns to its starting tile so it can repeat without jumping.
+		const PATH_CODE = 'R6P2FD2D4P2FL2L6P2FU2U4P2FR2';
+		const STEP_DURATION = 350;
+		const START = { col: 6, row: 9 };
+		const directions = { U: 'up', D: 'down', L: 'left', R: 'right' };
+		let steps = [];
+		let startTime = 0;
+
+		/** Parse the route once; drawing only selects a step using elapsed time. */
+		function main() {
+			steps = b8.Path.parseCode( PATH_CODE, START.col, START.row, 'R' );
+			startTime = b8.Core.getNow();
+			b8.frame( draw );
+		}
+
+		/** Show one repeating actor route with a tile trail and a command legend. */
+		function draw() {
+			const index = Math.floor( ( b8.Core.getNow() - startTime ) / STEP_DURATION ) % steps.length;
+			const step = steps[ index ];
+			const previous = index === 0 ? START : steps[ index - 1 ];
+			const moving = step.col !== previous.col || step.row !== previous.row;
+			// F marks a facing-only instruction; pauses retain a plain direction.
+			const facing = step.dir.startsWith( 'F' ) ? step.dir.slice( 1 ) : step.dir;
+			const animation = `${moving ? 'move' : 'idle'}-${directions[ facing ]}`;
+
+			b8.cls( 0 );
+			b8.color( 15, 0 );
+			b8.locate( 3, 0 );
+			b8.print( 'SCRIPTED PATH' );
+			b8.locate( 0, 2 );
+			b8.print( PATH_CODE, b8.CONFIG.SCREEN_COLS );
+
+			// Repeated pause/facing positions share the same trail marker.
+			b8.color( 8, 0 );
+			for ( const point of steps ) {
+				b8.locate( point.col, point.row );
+				b8.printChar( 85, 1, 'tiles' );
+			}
+			b8.color( 14, 0 );
+			b8.locate( step.col, step.row );
+			b8.drawActor( 4, animation );
+
+			b8.color( 15, 0 );
+			b8.locate( 0, 16 );
+			b8.print( `Step ${index + 1}/${steps.length}` );
+			b8.locate( 0, 18 );
+			b8.print( moving ? 'Moving' : step.dir.startsWith( 'F' ) ? 'Turning' : 'Paused' );
+			b8.locate( 0, 20 );
+			b8.print( 'UDLR: move' );
+			b8.locate( 0, 21 );
+			b8.print( 'P: pause' );
+			b8.locate( 0, 22 );
+			b8.print( 'F + UDLR: face' );
+			b8.locate( 0, 23 );
+			b8.print( 'Numbers repeat steps' );
+		}
+
+		window.addEventListener( 'load', () => b8.init( main ) );
+	</script>
+</head>
+
+<body></body>
+
+</html>

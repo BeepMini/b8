@@ -13,19 +13,35 @@
 	<script>
 
 		const MAX_VFX = 60;
+		// Reserve the top of the screen for a synchronized mirroring comparison.
+		const RANDOM_START_ROW = 13;
+		const effectNames = Object.keys( b8.Vfx.animations );
+		let previewStartTime = 0;
 
 		const vfxList = [];
 
+		/** Register normal and negative-frame versions without changing engine code. */
 		async function main() {
+
+			const swipe = b8.Vfx.animations.swipe;
+			// Slow this asymmetric effect down so its orientation is easier to see.
+			b8.Vfx.animations[ 'preview-normal' ] = { ...swipe, fps: 4, loop: true };
+			b8.Vfx.animations[ 'preview-mirrored' ] = {
+				...swipe, frames: swipe.frames.map( frame => -frame ), fps: 4, loop: true
+			};
+			previewStartTime = b8.Core.getNow();
 
 			addVfx();
 			b8.frame( draw );
 
 		}
 
+		/** Draw the comparison above the original random-effects demonstration. */
 		const draw = function() {
 
-			b8.cls();
+			b8.cls( 0 );
+			b8.color( 15, 0 );
+			drawMirroringPreview();
 
 			if ( b8.Random.chance( 10 ) ) {
 				addVfx();
@@ -44,6 +60,42 @@
 
 		}
 
+		/**
+		 * Both columns have identical timing; only the frame signs differ.
+		 * Before the fix they look identical. Afterwards the right column flips
+		 * horizontally in both rows. This deliberately uses the unfixed VFX API.
+		 */
+		function drawMirroringPreview() {
+
+			b8.locate( 2, 0 );
+			b8.print( 'VFX MIRROR TEST' );
+			b8.locate( 1, 2 );
+			b8.print( 'NORMAL' );
+			b8.locate( 11, 2 );
+			b8.print( 'MIRRORED' );
+			b8.locate( 4, 4 );
+			b8.Vfx.draw( 'preview-normal', previewStartTime );
+			b8.locate( 14, 4 );
+			b8.Vfx.draw( 'preview-mirrored', previewStartTime );
+
+			b8.locate( 6, 6 );
+			b8.print( 'OUTLINED' );
+			// Use a coloured outline to distinguish the second rendering path.
+			b8.color( 15, 8 );
+			b8.locate( 4, 8 );
+			b8.Vfx.drawOutline( 'preview-normal', previewStartTime );
+			b8.locate( 14, 8 );
+			b8.Vfx.drawOutline( 'preview-mirrored', previewStartTime );
+			b8.color( 15, 0 );
+			b8.locate( 0, 10 );
+			b8.print( 'Opposite directions' );
+			b8.locate( 3, 12 );
+			b8.print( 'RANDOM EFFECTS' );
+
+		}
+
+
+		/** Add a short-lived effect below the fixed comparison and its labels. */
 		const addVfx = () => {
 
 			if ( vfxList.length >= MAX_VFX ) return;
@@ -52,10 +104,9 @@
 				{
 					loc: [
 						Math.round( b8.Random.range( 0, b8.CONFIG.SCREEN_COLS - 1 ) ),
-						Math.round( b8.Random.range( 0, b8.CONFIG.SCREEN_ROWS - 1 ) )
+						Math.round( b8.Random.range( RANDOM_START_ROW, b8.CONFIG.SCREEN_ROWS - 1 ) )
 					],
-					name: b8.Random.pick( Object.keys( b8.Vfx.animations ) ),
-					// name: 'fire2',
+					name: b8.Random.pick( effectNames ),
 					startTime: b8.Core.getNow(),
 					maxLife: b8.Core.getNow() + 5000,
 				}

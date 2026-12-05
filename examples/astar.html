@@ -45,7 +45,16 @@
 		let characterPosition = findEmptyTile();
 		let characterTargetPosition = findEmptyTile();
 
+		/** Start one engine-managed loop rather than a recurring browser timeout. */
 		async function main() {
+
+			b8.frame( draw, nextPathStep, 1000 / 150 );
+
+		}
+
+
+		/** Draw the map, destination and current character position. */
+		function draw() {
 
 			// Draw the map.
 			b8.locate( 0, 0 );
@@ -61,15 +70,13 @@
 			b8.color( 14 );
 			b8.drawActor( 4, 'idle' );
 
-			nextPathStep();
-
-			setTimeout( main, 150 );
 
 		}
 
+		/** Recalculate the route and advance one tile, or choose another destination. */
 		function nextPathStep() {
 
-			const path = b8.AStar.Pathfind(
+			const path = b8.AStar.pathfind(
 				characterPosition, // start
 				characterTargetPosition, // goal
 				isWalkable,
@@ -78,7 +85,7 @@
 			);
 
 			if ( path && path.length >= 1 ) {
-				// The first step is the current position, so take the next step.
+				// The returned path excludes the start; its first item is the next step.
 				characterPosition = path[ 0 ];
 			} else {
 				// No path found or already at goal; pick a new target.
@@ -87,11 +94,13 @@
 
 		}
 
+		/** Tell A* which map cells permit movement. */
 		function isWalkable( col, row ) {
 			const tile = map[ row ][ col ];
 			return !tile[ b8.Tilemap.MAP_COLLISION ];
 		}
 
+		/** Choose an unblocked tile for a start or destination. */
 		function findEmptyTile() {
 			let col, row;
 			do {
