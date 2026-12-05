@@ -123,7 +123,7 @@
 					life: newExplosion.life,
 					vx: Math.cos( angle ) * speed,
 					vy: Math.sin( angle ) * speed,
-					g: newExplosion.gravity,
+					gravity: newExplosion.gravity,
 				}
 			);
 
@@ -147,8 +147,8 @@
 		for ( let i = particles_.length - 1; i >= 0; i-- ) {
 
 			const p = particles_[ i ];
-			// Apply gravity.
-			p.vy += ( p.g * dt );
+			// Apply the documented acceleration in pixels per second squared.
+			p.vy += ( p.gravity * dt );
 			// Update position based on velocity.
 			p.x += p.vx * dt;
 			p.y += p.vy * dt;
