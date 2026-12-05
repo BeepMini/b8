@@ -137,7 +137,7 @@
 	 * Each context defines its name, whether it captures input, allows passthrough,
 	 * and maintains a queue of input events.
 	 *
-	 * @type {Array<{name: string, capture: boolean, passthrough: boolean, queue: Array}>}
+	 * @type {Array<{name: string, capture: boolean, passthrough: boolean, rawKeys: boolean, queue: Array}>}
 	 */
 	let contexts_ = [ createDefaultContext_() ];
 
@@ -261,6 +261,7 @@
 	 * @param {Object} [opts={}] - Options for the context.
 	 * @param {boolean} [opts.capture=false] - If true, gameplay polling is blocked.
 	 * @param {boolean} [opts.passthrough=false] - If true, allows gameplay justPressed events even when capturing.
+	 * @param {boolean} [opts.rawKeys=false] - Deliver original KeyboardEvent.key values to async reads, preserving text case and symbols.
 	 * @returns {void}
 	 */
 	b8.Input.pushContext = function( name, opts = {} ) {
@@ -270,6 +271,7 @@
 				name,
 				capture: !!opts.capture, // if true, gameplay polling should be blocked
 				passthrough: opts.passthrough ?? false, // if true, still allow gameplay justPressed
+				rawKeys: !!opts.rawKeys,
 				queue: [],
 			}
 		);
@@ -403,6 +405,9 @@
 
 		const keys = b8.Input.getKeys( e.key );
 		const ctx = active_();
+		// Gameplay keeps its aliases, while text reads use the original key value
+		// supplied by the browser (including Shift/Caps Lock and punctuation).
+		const readKeys = ctx.rawKeys ? [ e.key ] : keys;
 
 		preventDefaultKeyBehaviour_( e );
 		addKeysToSet_( keysHeldRaw_, keys );
@@ -412,7 +417,7 @@
 		}
 
 		if ( ctx.capture ) {
-			ctx.queue.push( keys );
+			ctx.queue.push( readKeys );
 
 			if ( b8.Core.hasPendingAsync( "b8.Async.key" ) ) {
 				b8.Core.resolveAsync( "b8.Async.key", ctx.queue.shift() );
@@ -422,7 +427,7 @@
 		}
 
 		if ( b8.Core.hasPendingAsync( "b8.Async.key" ) ) {
-			b8.Core.resolveAsync( "b8.Async.key", keys );
+			b8.Core.resolveAsync( "b8.Async.key", readKeys );
 		}
 
 	};
@@ -448,7 +453,8 @@
 	 *
 	 * Async key reads always pull from the active context. This prevents async input from racing gameplay polling.
 	 *
-	 * Resolves with the full logical key list for the next key event.
+	 * Resolves with the full logical key list for the next key event. Contexts
+	 * with rawKeys enabled instead receive a single original KeyboardEvent.key.
 	 *
 	 * @returns {Promise<string[]>} A promise that resolves to the pressed key aliases.
 	 */
@@ -652,6 +658,8 @@
 	 * Handles user input to build a string until the Enter key is pressed.
 	 *
 	 * readLine runs inside a capture context so that gameplay input is fully suspended while typing.
+	 * Desktop text uses original browser key values to preserve case and symbols;
+	 * gameplay and other async readers retain their usual key aliases.
 	 *
 	 * @param {string} [prompt='Enter text:'] Prompt text to display.
 	 * @param {string} [initString=''] Initial input value.
@@ -661,7 +669,7 @@
 	 */
 	b8.Input.readLine = async function( prompt = 'Enter text:', initString = '', maxLen = 100, maxWidth = -1 ) {
 
-		return b8.Input.withContext( "text", { capture: true }, async () => {
+		return b8.Input.withContext( "text", { capture: true, rawKeys: true }, async () => {
 			// If a prompt is specified, print it first.
 			if ( prompt && prompt.length > 0 ) {
 				b8.print( prompt + "\n> " );
@@ -845,6 +853,7 @@
 			name: "game",
 			capture: false,
 			passthrough: true,
+			rawKeys: false,
 			queue: [],
 		};
 
