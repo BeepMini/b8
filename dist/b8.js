@@ -1,5 +1,5 @@
 /*!
- * b8.js - A Retro Game Library
+ * b8.js - A Retro Game Library. v0.1.0
  *
  * ░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░
  * ░░░░       ░░        ░        ░       ░░░     ░░░░░        ░░      ░░░░░
@@ -217,6 +217,21 @@ const b8 = {};
     b82.Core.preflight("b8.getBgColor");
     return b82.Core.drawState.bgColor;
   };
+  b82.withViewport = function(widthCols, heightRows, draw, options = {}) {
+    b82.Core.preflight("b8.withViewport");
+    b82.Utilities.checkNumber("widthCols", widthCols, 0);
+    b82.Utilities.checkNumber("heightRows", heightRows, 0);
+    b82.Utilities.checkObject("options", options);
+    return b82.Core.withViewport(
+      b82.Core.drawState.cursorCol * b82.CONFIG.CHR_WIDTH,
+      b82.Core.drawState.cursorRow * b82.CONFIG.CHR_HEIGHT,
+      widthCols * b82.CONFIG.CHR_WIDTH,
+      heightRows * b82.CONFIG.CHR_HEIGHT,
+      draw,
+      options.offsetX === void 0 ? 0 : options.offsetX,
+      options.offsetY === void 0 ? 0 : options.offsetY
+    );
+  };
   b82.cls = function(bg = void 0) {
     b82.Core.preflight("b8.Core.cls");
     if (bg !== void 0) {
@@ -327,7 +342,6 @@ const b8 = {};
     b82.Utilities.checkNumber("widthCols", widthCols);
     b82.Utilities.checkNumber("heightRows", heightRows);
     b82.Utilities.checkBoolean("fill", fill);
-    b82.Utilities.checkNumber("borderChar", borderChar);
     b82.TextRenderer.printBox(widthCols, heightRows, fill, borderChar);
   };
   b82.drawImage = function(x, y, image) {
@@ -368,12 +382,13 @@ const b8 = {};
     sfx.loop = loop;
     sfx.play();
   };
-  b82.spr = function(ch, x, y) {
+  b82.spr = function(ch, x, y, degrees = 0) {
     ch = b82.convChar(ch);
     b82.Utilities.checkNumber("ch", ch);
     b82.Utilities.checkNumber("x", x);
     b82.Utilities.checkNumber("y", y);
-    b82.TextRenderer.spr(ch, x, y);
+    b82.Utilities.checkNumber("degrees", degrees);
+    b82.TextRenderer.sprRotated(ch, x, y, degrees);
   };
   b82.drawActor = function(ch, animation, offsetCol = 0, offsetRow = 0) {
     ch = b82.convChar(ch);
@@ -564,12 +579,14 @@ const b8 = {};
       }
     );
   };
-  b82.Async.loadFont = async function(fontImageFile, tileSizeWidthMultiplier = 1, tileSizeHeightMultiplier = 1) {
+  b82.Async.loadFont = async function(fontImageFile, tileSizeWidthMultiplier = 1, tileSizeHeightMultiplier = 1, options = {}) {
     b82.Utilities.checkString("fontImageFile", fontImageFile);
     b82.Utilities.checkNumber("tileSizeWidthMultiplier", tileSizeWidthMultiplier);
     b82.Utilities.checkNumber("tileSizeHeightMultiplier", tileSizeHeightMultiplier);
-    const fontName = "FONT@" + b82.Utilities.makeUrlPretty(fontImageFile);
-    await b82.TextRenderer.loadFontAsync(fontName, fontImageFile, tileSizeWidthMultiplier, tileSizeHeightMultiplier);
+    b82.Utilities.checkObject("options", options);
+    b82.Utilities.checkBoolean("options.multicolor", options.multicolor ?? false);
+    const fontName = "FONT@" + b82.Utilities.makeUrlPretty(fontImageFile) + (options.multicolor ? "@multicolor" : "");
+    await b82.TextRenderer.loadFontAsync(fontName, fontImageFile, tileSizeWidthMultiplier, tileSizeHeightMultiplier, options);
     return fontName;
   };
   b82.Async.wait = async function(seconds) {
@@ -1177,7 +1194,9 @@ const b8 = {};
     return varValue;
   };
   b82.Utilities.checkArray = function(varName, varValue) {
-    b82.Utilities.assert(Array.isArray(varValue), `${varName} should be an array, but was: ${varValue}`);
+    if (!Array.isArray(varValue)) {
+      b82.Utilities.fatal(`${varName} should be an array, but was: ${varValue}`);
+    }
     return varValue;
   };
   b82.Utilities.log = function(msg) {
@@ -1232,6 +1251,9 @@ const b8 = {};
   };
   b82.Utilities.clamp = function(x, lo, hi) {
     return Math.min(Math.max(x, lo), hi);
+  };
+  b82.Utilities.clamp01 = function(x) {
+    return b82.Utilities.clamp(x, 0, 1);
   };
   b82.Utilities.hexToRgb = function(hex) {
     hex = hex.replace("#", "");
@@ -1357,7 +1379,7 @@ const b8 = {};
             } else if (isObject(existingValue) && isObject(newValue)) {
               prev[key] = b82.Utilities.deepMergeByIndex(existingValue, newValue);
             } else {
-              prev[key] = newValue;
+              prev[key] = copyMergeValue_(newValue);
             }
           }
         );
@@ -1411,11 +1433,17 @@ const b8 = {};
     const arrayBuffer = byteArray.buffer;
     return CBOR.decode(arrayBuffer);
   };
-  function mergeArraysByIndex(Arr1, Arr2) {
-    for (let i = 0; i < Arr2.length; i++) {
-      Arr1[i] = Arr2[i];
+  function copyMergeValue_(value) {
+    if (Array.isArray(value)) return value.map(copyMergeValue_);
+    if (value && typeof value === "object") return b82.Utilities.deepMergeByIndex(value);
+    return value;
+  }
+  function mergeArraysByIndex(target, incoming) {
+    const merged = target.map(copyMergeValue_);
+    for (let i = 0; i < incoming.length; i++) {
+      merged[i] = copyMergeValue_(incoming[i]);
     }
-    return Arr1;
+    return merged;
   }
 })(b8);
 (function(b82) {
@@ -1546,8 +1574,29 @@ const b8 = {};
   b82.Tilemap.MAP_BG = 2;
   b82.Tilemap.MAP_COLLISION = 3;
   b82.Tilemap.MAP_DATA = 4;
+  b82.Tilemap.MAP_AUTOTILE_MASK = 5;
+  b82.Tilemap.MAP_AUTOTILE = 6;
+  b82.Tilemap.AUTOTILE_DIRECTION = Object.freeze({ N: 1, E: 2, S: 4, W: 8 });
+  b82.Tilemap.hasAutotileConnection = function(tile, direction) {
+    b82.Utilities.checkArray("tile", tile);
+    b82.Utilities.checkInt("direction", direction, 1, 15);
+    const mask = tile[b82.Tilemap.MAP_AUTOTILE_MASK];
+    return mask !== null && mask !== void 0 && (mask & direction) === direction;
+  };
+  b82.Tilemap.hasAutotileEdge = function(tile, direction) {
+    b82.Utilities.checkArray("tile", tile);
+    b82.Utilities.checkInt("direction", direction, 1, 15);
+    const mask = tile[b82.Tilemap.MAP_AUTOTILE_MASK];
+    return mask !== null && mask !== void 0 && (mask & direction) === 0;
+  };
   const WATER_TILES = [1, 188, 206];
-  const wallTiles = {
+  function autotileType_(value) {
+    if (typeof value !== "string") return null;
+    if (value.startsWith("auto:")) return value;
+    if (value.startsWith("wall:")) return "auto:" + value.substring(5);
+    return null;
+  }
+  const autotileSets = {
     "solid": {
       tiles: {
         0: 1,
@@ -1555,7 +1604,7 @@ const b8 = {};
         1: 1,
         // wall_end_bottom.
         2: 1,
-        // wall_end_left.
+        // wall_end_right.
         3: 36,
         // wall_corner_bottomLeft.
         4: 1,
@@ -1567,7 +1616,7 @@ const b8 = {};
         7: 1,
         // wall_t_right.
         8: 1,
-        // wall_end_right.
+        // wall_end_left.
         9: 37,
         // wall_corner_bottomRight.
         10: 1,
@@ -1591,7 +1640,7 @@ const b8 = {};
         1: 42,
         // wall_end_bottom.
         2: 23,
-        // wall_end_left.
+        // wall_end_right.
         3: 36,
         // wall_corner_bottomLeft.
         4: 41,
@@ -1603,7 +1652,7 @@ const b8 = {};
         7: 1,
         // wall_t_right.
         8: 24,
-        // wall_end_right.
+        // wall_end_left.
         9: 37,
         // wall_corner_bottomRight.
         10: 1,
@@ -1627,7 +1676,7 @@ const b8 = {};
         1: 75,
         // wall_end_bottom.
         2: 58,
-        // wall_end_left.
+        // wall_end_right.
         3: 93,
         // wall_corner_bottomLeft.
         4: 75,
@@ -1639,7 +1688,7 @@ const b8 = {};
         7: 129,
         // wall_t_right.
         8: 58,
-        // wall_end_right.
+        // wall_end_left.
         9: 95,
         // wall_corner_bottomRight.
         10: 58,
@@ -1846,7 +1895,7 @@ const b8 = {};
     b82.Utilities.checkString("data", data);
     return b82.Utilities.decodeData(data);
   };
-  b82.Tilemap.draw = function(tilemap, tileStartCol = 0, tileStartRow = 0, width = null, height = null) {
+  const drawTilemap_ = function(tilemap, tileStartCol, tileStartRow, width, height, drawSprite, drawVfx, startDrawRow = null) {
     b82.Utilities.checkArray("tilemap", tilemap);
     b82.Utilities.checkInt("tileStartCol", tileStartCol);
     b82.Utilities.checkInt("tileStartRow", tileStartRow);
@@ -1858,30 +1907,61 @@ const b8 = {};
     }
     b82.Utilities.checkInt("width", width);
     b82.Utilities.checkInt("height", height);
-    const startRow = b82.Core.drawState.cursorRow;
-    const startCol = b82.Core.drawState.cursorCol;
-    for (let y = tileStartRow; y < tileStartRow + height; y++) {
-      const lx = 0 + startCol;
-      const ly = y - tileStartRow + startRow;
-      b82.locate(lx, ly);
-      for (let x = tileStartCol; x < tileStartCol + width; x++) {
-        if (!tilemap[y] || tilemap[y][x] == null) continue;
-        const tile = tilemap[y][x];
-        if (tile && tile.length >= 3) {
-          b82.color(
-            tile[b82.Tilemap.MAP_FG],
-            tile[b82.Tilemap.MAP_BG]
-          );
-          const tileChar = tile[b82.Tilemap.MAP_CHAR];
-          if (typeof tileChar === "string" && tileChar.startsWith("vfx:")) {
-            const animationName = tileChar.substring(4);
-            b82.Vfx.draw(animationName, b82.Core.startTime);
-            continue;
-          }
-          b82.printChar(tileChar);
+    for (let tileRow = tileStartRow; tileRow < tileStartRow + height; tileRow++) {
+      if (startDrawRow) startDrawRow(tileRow - tileStartRow);
+      for (let tileCol = tileStartCol; tileCol < tileStartCol + width; tileCol++) {
+        if (!tilemap[tileRow] || tilemap[tileRow][tileCol] == null) continue;
+        const tile = tilemap[tileRow][tileCol];
+        if (!Array.isArray(tile) || tile.length < 3) continue;
+        b82.color(
+          tile[b82.Tilemap.MAP_FG],
+          tile[b82.Tilemap.MAP_BG]
+        );
+        const tileChar = tile[b82.Tilemap.MAP_CHAR];
+        const col = tileCol - tileStartCol;
+        const row = tileRow - tileStartRow;
+        if (typeof tileChar === "string" && tileChar.startsWith("vfx:")) {
+          drawVfx(tileChar.substring(4), col, row);
+          continue;
         }
+        drawSprite(tileChar, col, row);
       }
     }
+  };
+  b82.Tilemap.draw = function(tilemap, tileStartCol = 0, tileStartRow = 0, width = null, height = null) {
+    const startRow = b82.Core.drawState.cursorRow;
+    const startCol = b82.Core.drawState.cursorCol;
+    drawTilemap_(tilemap, tileStartCol, tileStartRow, width, height, function(tileChar, col, row) {
+      b82.locate(startCol + col, startRow + row);
+      b82.printChar(tileChar);
+    }, function(animationName, col, row) {
+      b82.locate(startCol + col, startRow + row);
+      b82.Vfx.draw(animationName, b82.Core.startTime);
+    }, function(row) {
+      b82.locate(startCol, startRow + row);
+    });
+  };
+  b82.Tilemap.drawAt = function(tilemap, x, y, tileStartCol = 0, tileStartRow = 0, width = null, height = null) {
+    b82.Utilities.checkNumber("x", x);
+    b82.Utilities.checkNumber("y", y);
+    drawTilemap_(tilemap, tileStartCol, tileStartRow, width, height, function(tileChar, col, row) {
+      const tileX = x + col * b82.CONFIG.CHR_WIDTH;
+      const tileY = y + row * b82.CONFIG.CHR_HEIGHT;
+      b82.spr(tileChar, tileX, tileY);
+    }, function(animationName, col, row) {
+      const tileX = x + col * b82.CONFIG.CHR_WIDTH;
+      const tileY = y + row * b82.CONFIG.CHR_HEIGHT;
+      const cursorCol = b82.Core.drawState.cursorCol;
+      const cursorRow = b82.Core.drawState.cursorRow;
+      b82.Vfx.spr(animationName, b82.Core.startTime, tileX, tileY);
+      b82.Core.drawState.cursorCol = cursorCol;
+      b82.Core.drawState.cursorRow = cursorRow;
+    });
+  };
+  b82.Tilemap.drawTile = function(tile, x, y) {
+    b82.Utilities.checkArray("tile", tile);
+    b82.Utilities.assert(tile.length >= 3, "drawTile requires a resolved tile with character, foreground and background.");
+    b82.Tilemap.drawAt([[tile]], x, y, 0, 0, 1, 1);
   };
   b82.Tilemap.createEmptyTilemap = function(width, height) {
     let layout = [];
@@ -1895,24 +1975,25 @@ const b8 = {};
   };
   b82.Tilemap.shift = function(tilemap, dx, dy) {
     b82.Utilities.checkArray("tilemap", tilemap);
-    b82.Utilities.checkNumber("dx", dx);
-    b82.Utilities.checkNumber("dy", dy);
-    const width = tilemap[0].length;
+    b82.Utilities.checkInt("dx", dx);
+    b82.Utilities.checkInt("dy", dy);
+    const width = tilemap[0]?.length ?? 0;
     const height = tilemap.length;
     const newTilemap = b82.Tilemap.createEmptyTilemap(width, height);
     for (let y = 0; y < height; y++) {
       for (let x = 0; x < width; x++) {
-        const newX = (x + dx + width) % width;
-        const newY = (y + dy + height) % height;
+        const newX = ((x + dx) % width + width) % width;
+        const newY = ((y + dy) % height + height) % height;
         newTilemap[newY][newX] = [...tilemap[y][x]];
       }
     }
+    refreshAutotiles_(newTilemap);
     return newTilemap;
   };
   b82.Tilemap.resize = function(tilemap, width, height) {
     b82.Utilities.checkArray("tilemap", tilemap);
-    b82.Utilities.checkInt("width", width);
-    b82.Utilities.checkInt("height", height);
+    b82.Utilities.checkInt("width", width, 0);
+    b82.Utilities.checkInt("height", height, 0);
     const newTilemap = b82.Tilemap.createEmptyTilemap(width, height);
     for (let y = 0; y < height; y++) {
       for (let x = 0; x < width; x++) {
@@ -1921,6 +2002,7 @@ const b8 = {};
         }
       }
     }
+    refreshAutotiles_(newTilemap);
     return newTilemap;
   };
   b82.Tilemap.getDefaultTile = function() {
@@ -1933,8 +2015,12 @@ const b8 = {};
       // Bg
       false,
       // Collision
-      {}
+      {},
       // Data
+      null,
+      // Autotile mask: ordinary tiles have no autotile connectivity data.
+      null
+      // Autotile definition, retained for subsequent edits and serialization.
     ];
   };
   b82.Tilemap.setTile = function(tilemap, col, row, tile = null) {
@@ -1950,7 +2036,30 @@ const b8 = {};
     if (typeof tilemap[row][col] === "undefined") {
       b82.Utilities.fatal(`Column ${col} does not exist in row ${row} of the tilemap.`);
     }
-    tilemap[row][col] = b82.Tilemap.normaliseTile(tile);
+    const oldType = autotileType_(tilemap[row][col]?.[b82.Tilemap.MAP_AUTOTILE]?.type);
+    const newTile = b82.Tilemap.normaliseTile(tile);
+    const newType = autotileType_(newTile[b82.Tilemap.MAP_AUTOTILE]?.type);
+    if (newType && !autotileSets[newType.substring(5)]) {
+      b82.Utilities.fatal("Autotile tile type not found: " + newType.substring(5));
+    }
+    tilemap[row][col] = newTile;
+    if (!oldType && !newType) return;
+    refreshAutotile_(tilemap, col, row, true);
+    const visited = /* @__PURE__ */ new Set([newTile]);
+    for (const [dx, dy] of [[0, -1], [1, 0], [0, 1], [-1, 0]]) {
+      const y = (row + dy + tilemap.length) % tilemap.length;
+      const width = tilemap[y]?.length;
+      if (!width) continue;
+      const x = (col + dx + width) % width;
+      const neighbour = tilemap[y][x];
+      const autotile = neighbour?.[b82.Tilemap.MAP_AUTOTILE];
+      if (!autotile || visited.has(neighbour)) continue;
+      if ((x !== col + dx || y !== row + dy) && autotileSets[autotile.type.substring(5)].edgeMode !== "wrap") continue;
+      const neighbourType = autotileType_(autotile.type);
+      if (neighbourType !== oldType && neighbourType !== newType) continue;
+      visited.add(neighbour);
+      refreshAutotile_(tilemap, x, y);
+    }
   };
   b82.Tilemap.normaliseTile = function(tile) {
     const newTile = b82.Tilemap.getDefaultTile();
@@ -1960,6 +2069,9 @@ const b8 = {};
           newTile[i] = tile[i];
         }
       }
+      if (autotileType_(newTile[0])) {
+        newTile[b82.Tilemap.MAP_AUTOTILE] = { type: autotileType_(newTile[0]), fg: newTile[1], bg: newTile[2] };
+      }
       return newTile;
     }
     if (tile && typeof tile === "object") {
@@ -1968,18 +2080,114 @@ const b8 = {};
       if (typeof tile.bg !== "undefined") newTile[2] = tile.bg;
       if (typeof tile.coll !== "undefined") newTile[3] = !!tile.coll;
       if (typeof tile.data !== "undefined") newTile[4] = tile.data;
+      if (typeof tile.autotileMask !== "undefined") newTile[b82.Tilemap.MAP_AUTOTILE_MASK] = tile.autotileMask;
+      if (autotileType_(tile.t)) {
+        newTile[b82.Tilemap.MAP_AUTOTILE] = { type: autotileType_(tile.t), fg: tile.fg ?? 15, bg: tile.bg ?? 0, colours: tile.colours ?? tile.colors ?? null };
+      }
       return newTile;
     }
     return newTile;
   };
-  b82.Tilemap.convertFromText = function(mapText) {
+  function refreshAutotile_(tilemap, col, row, force = false) {
+    const tile = tilemap[row][col];
+    const autotile = tile?.[b82.Tilemap.MAP_AUTOTILE];
+    if (!autotile) return;
+    const selected = pickAutotile(col, row, tilemap, autotile.type, (cell) => autotileType_(cell?.[b82.Tilemap.MAP_AUTOTILE]?.type));
+    if (!force && tile[b82.Tilemap.MAP_AUTOTILE_MASK] === selected.mask) return;
+    const variant = autotile.colours?.[selected.mask];
+    const values = [
+      selected.tileId,
+      resolveAutotileColour_("fg", autotile.fg, selected.colours, variant, autotile.cell),
+      resolveAutotileColour_("bg", autotile.bg, selected.colours, variant, autotile.cell)
+    ];
+    for (let i = 0; i < values.length; i++) {
+      tile[i] = Array.isArray(values[i]) ? b82.Random.pickWeighted(values[i]) : values[i];
+    }
+    tile[b82.Tilemap.MAP_AUTOTILE_MASK] = selected.mask;
+  }
+  function refreshAutotiles_(tilemap) {
+    for (let row = 0; row < tilemap.length; row++) {
+      for (let col = 0; col < tilemap[row].length; col++) {
+        refreshAutotile_(tilemap, col, row);
+      }
+    }
+  }
+  b82.Tilemap.convertFromText = function(mapText, rules = []) {
     b82.Utilities.checkString("text", mapText);
+    b82.Utilities.checkArray("rules", rules);
     const lines = mapText.split("\n");
     const filteredLines = lines.filter((line) => line !== "");
     if (filteredLines.length === 0) b82.Utilities.fatal("No valid lines found in the map text.");
     const map = filteredLines.map((row) => row.split(""));
-    return map;
+    return rules.length ? b82.Tilemap.applyRules(map, rules) : map;
   };
+  b82.Tilemap.applyRules = function(grid, rules) {
+    b82.Utilities.checkArray("grid", grid);
+    b82.Utilities.checkArray("rules", rules);
+    for (const row of grid) b82.Utilities.checkArray("grid row", row);
+    for (const rule of rules) validateTileRule_(rule);
+    const result = grid.map((row) => row.slice());
+    for (const rule of rules) {
+      const height = rule.match.length;
+      const width = rule.match[0].length;
+      const changes = /* @__PURE__ */ new Map();
+      for (let row = 0; row <= result.length - height; row++) {
+        for (let col = 0; col <= result[row].length - width; col++) {
+          if (!matchesTileRule_(result, col, row, rule.match)) continue;
+          for (let y = 0; y < height; y++) {
+            for (let x = 0; x < width; x++) {
+              const symbol = rule.replace[y][x];
+              if (symbol === null) continue;
+              const key = `${row + y},${col + x}`;
+              const previous = changes.get(key);
+              if (previous && previous.symbol !== symbol) {
+                b82.Utilities.fatal(`Conflicting tile rule replacements at ${key}.`);
+              }
+              changes.set(key, { row: row + y, col: col + x, symbol });
+            }
+          }
+        }
+      }
+      for (const change of changes.values()) {
+        result[change.row][change.col] = change.symbol;
+      }
+    }
+    return result;
+  };
+  function validateTileRule_(rule) {
+    b82.Utilities.checkObject("rule", rule);
+    const match = rule.match;
+    const replace = rule.replace;
+    b82.Utilities.checkArray("rule.match", match);
+    b82.Utilities.checkArray("rule.replace", replace);
+    const width = match[0]?.length;
+    b82.Utilities.assert(
+      match.length > 0 && width > 0 && replace.length === match.length,
+      "Tile rules require nonempty match and replace grids of the same size."
+    );
+    for (const pattern of [match, replace]) {
+      for (const row of pattern) {
+        b82.Utilities.checkArray("rule row", row);
+        b82.Utilities.assert(row.length === width, "Tile rule rows must have the same width.");
+        for (const symbol of row) {
+          b82.Utilities.assert(
+            symbol === null || typeof symbol === "string",
+            "Tile rule cells must be strings or null."
+          );
+        }
+      }
+    }
+  }
+  function matchesTileRule_(grid, col, row, pattern) {
+    for (let y = 0; y < pattern.length; y++) {
+      if (col + pattern[y].length > grid[row + y].length) return false;
+      for (let x = 0; x < pattern[y].length; x++) {
+        const symbol = pattern[y][x];
+        if (symbol !== null && symbol !== grid[row + y][col + x]) return false;
+      }
+    }
+    return true;
+  }
   b82.Tilemap.validateTilemap = function(mapText) {
     b82.Utilities.checkString("text", mapText);
     const map = b82.Tilemap.load(mapText);
@@ -1991,15 +2199,18 @@ const b8 = {};
     }
     return true;
   };
-  b82.Tilemap.createFromArray = function(grid, tilePattern, defaultTilePattern = null) {
+  b82.Tilemap.createFromArray = function(grid, tilePattern, defaultTilePattern = null, colourOverrides = null) {
     b82.Utilities.checkArray("grid", grid);
     b82.Utilities.checkObject("tilePattern", tilePattern);
+    if (colourOverrides !== null) b82.Utilities.checkArray("colourOverrides", colourOverrides);
     if (defaultTilePattern !== null) {
       b82.Utilities.checkObject("defaultTilePattern", defaultTilePattern);
     }
     if (null === defaultTilePattern) {
       defaultTilePattern = b82.Tilemap.getDefaultTile();
     }
+    defaultTilePattern = b82.Tilemap.normaliseTile(defaultTilePattern);
+    const defaultType = defaultTilePattern[b82.Tilemap.MAP_AUTOTILE]?.type;
     const tilemap = [];
     b82.Random.setSeed(grid[0].join(""));
     for (let y = 0; y < grid.length; y++) {
@@ -2009,19 +2220,27 @@ const b8 = {};
         if (!tilePattern[grid[y][x]]) continue;
         const tile = tilePattern[grid[y][x]];
         let tileId = tile.t;
-        if (typeof tileId === "string" && tileId.startsWith("wall:")) {
-          tileId = pickWallTile(x, y, grid, tileId);
+        let autotileMask = null;
+        let autotileColours = null;
+        if (autotileType_(tileId)) {
+          const autotile = pickAutotile(x, y, grid, tileId, (cell2) => tilePattern[cell2] ? autotileType_(tilePattern[cell2].t) : defaultType);
+          tileId = autotile.tileId;
+          autotileMask = autotile.mask;
+          autotileColours = autotile.colours;
         }
         if (Array.isArray(tileId)) {
           tileId = b82.Random.pickWeighted(tileId);
         }
-        if (typeof tile.fg === "undefined") tile.fg = 15;
-        let fg = tile.fg;
+        const baseFg = tile.fg ?? 15;
+        const baseBg = tile.bg ?? 0;
+        const colours = tile.colours ?? tile.colors;
+        const variant = autotileMask === null ? void 0 : colours?.[autotileMask];
+        const cell = colourOverrides?.[y]?.[x];
+        let fg = resolveAutotileColour_("fg", baseFg, autotileColours, variant, cell);
         if (Array.isArray(fg)) {
           fg = b82.Random.pickWeighted(fg);
         }
-        if (typeof tile.bg === "undefined") tile.bg = 0;
-        let bg = tile.bg;
+        let bg = resolveAutotileColour_("bg", baseBg, autotileColours, variant, cell);
         if (Array.isArray(bg)) {
           bg = b82.Random.pickWeighted(bg);
         }
@@ -2030,49 +2249,70 @@ const b8 = {};
           fg,
           bg,
           tile.coll || false,
-          tile.data || {}
+          tile.data || {},
+          autotileMask,
+          autotileMask === null ? null : {
+            type: autotileType_(tile.t),
+            fg: baseFg,
+            bg: baseBg,
+            // Missing overrides inherit; explicit null resets to base colours.
+            colours: colours ?? null,
+            cell: cell === void 0 ? {} : cell
+          }
         ];
       }
     }
+    if (defaultType) refreshAutotiles_(tilemap);
     return tilemap;
   };
-  b82.Tilemap.addWallTileSet = function(name, tileSet) {
+  function resolveAutotileColour_(channel, base, autotile, variant, cell) {
+    let value = autotile?.[channel] ?? base;
+    for (const override of [variant, cell]) {
+      if (override === null) value = base;
+      else if (override?.[channel] !== void 0) value = override[channel] ?? base;
+    }
+    return value;
+  }
+  b82.Tilemap.addAutotileSet = function(name, tileSet) {
     b82.Utilities.checkString("name", name);
     b82.Utilities.checkObject("tileSet", tileSet);
-    if (wallTiles[name]) {
-      b82.Utilities.fatal(`Wall tile set with name ${name} already exists.`);
+    if (autotileSets[name]) {
+      b82.Utilities.fatal(`Autotile tile set with name ${name} already exists.`);
     }
-    wallTiles[name] = normaliseWallTileSet(tileSet);
+    autotileSets[name] = normaliseAutotileSet(tileSet);
   };
-  b82.Tilemap.getWallTileSet = function(name) {
+  b82.Tilemap.getAutotileSet = function(name) {
     b82.Utilities.checkString("name", name);
-    if (!wallTiles[name]) {
-      b82.Utilities.fatal(`Wall tile set with name ${name} does not exist.`);
+    if (!autotileSets[name]) {
+      b82.Utilities.fatal(`Autotile tile set with name ${name} does not exist.`);
     }
-    return { ...wallTiles[name] };
+    return { ...autotileSets[name] };
   };
-  function pickWallTile(col, row, grid, name = null) {
+  function pickAutotile(col, row, grid, name = null, getType = (value) => value) {
     const tileType = name.substring(5);
-    if (!wallTiles[tileType]) {
-      b82.Utilities.fatal("Wall tile type not found: " + tileType);
+    if (!autotileSets[tileType]) {
+      b82.Utilities.fatal("Autotile tile type not found: " + tileType);
     }
-    const wallTileSet = wallTiles[tileType];
+    const autotileSet = autotileSets[tileType];
     const mask = computeBitmask(
       grid,
       col,
       row,
-      wallTileSet.edgeMode || "open"
+      autotileSet.edgeMode || "open",
+      getType
     );
-    return wallTileSet.tiles[mask];
+    return { tileId: autotileSet.tiles[mask], mask, colours: (autotileSet.colours ?? autotileSet.colors)?.[mask] };
   }
   ;
-  function normaliseWallTileSet(tileSet) {
+  function normaliseAutotileSet(tileSet) {
     if (!tileSet.tiles) {
-      b82.Utilities.fatal("Wall tile set must include a tiles object.");
+      b82.Utilities.fatal("Autotile tile set must include a tiles object. eg { tiles: { 0: 1, 1: 2, ... } }");
     }
-    const defaultTileSet = wallTiles["solid"];
+    const defaultTileSet = autotileSets["solid"];
     const normalisedTileSet = {
       edgeMode: tileSet.edgeMode || "open",
+      // Keep one canonical spelling internally; accept both at the API boundary.
+      colours: tileSet.colours ?? tileSet.colors,
       tiles: {}
     };
     for (let i = 0; i < 16; i++) {
@@ -2084,16 +2324,16 @@ const b8 = {};
     }
     return normalisedTileSet;
   }
-  function computeBitmask(grid, col, row, edgeMode = "open") {
+  function computeBitmask(grid, col, row, edgeMode = "open", getType = (value) => value) {
     let bitmask = 0;
-    const tileId = grid[row][col];
-    if (matchesTile(grid, col, row - 1, tileId, edgeMode)) bitmask += 1;
-    if (matchesTile(grid, col + 1, row, tileId, edgeMode)) bitmask += 2;
-    if (matchesTile(grid, col, row + 1, tileId, edgeMode)) bitmask += 4;
-    if (matchesTile(grid, col - 1, row, tileId, edgeMode)) bitmask += 8;
+    const tileId = getType(grid[row][col]);
+    if (matchesTile(grid, col, row - 1, tileId, edgeMode, getType)) bitmask += 1;
+    if (matchesTile(grid, col + 1, row, tileId, edgeMode, getType)) bitmask += 2;
+    if (matchesTile(grid, col, row + 1, tileId, edgeMode, getType)) bitmask += 4;
+    if (matchesTile(grid, col - 1, row, tileId, edgeMode, getType)) bitmask += 8;
     return bitmask;
   }
-  function matchesTile(grid, col, row, tileId, edgeMode) {
+  function matchesTile(grid, col, row, tileId, edgeMode, getType = (value) => value) {
     if (edgeMode === "wrap") {
       row = (row + grid.length) % grid.length;
       col = (col + grid[row].length) % grid[row].length;
@@ -2104,7 +2344,7 @@ const b8 = {};
       }
       return false;
     }
-    return grid[row][col] === tileId;
+    return getType(grid[row][col]) === tileId;
   }
 })(b8);
 (function(b82) {
@@ -2151,10 +2391,10 @@ const b8 = {};
     b82.TextRenderer.curVfx_ = await b82.TextRenderer.loadFontAsync("vfx", b82.CONFIG.FONT_VFX);
     b82.TextRenderer.prepareCharMap();
   };
-  b82.TextRenderer.loadFontAsync = async function(fontName, fontImageFile, tileSizeWidthMultiplier = 1, tileSizeHeightMultiplier = 1) {
+  b82.TextRenderer.loadFontAsync = async function(fontName, fontImageFile, tileSizeWidthMultiplier = 1, tileSizeHeightMultiplier = 1, options = {}) {
     b82.Utilities.checkString("fontName", fontName);
     b82.Utilities.checkString("fontImageFile", fontImageFile);
-    const font = new b82.TextRendererFont(fontName, fontImageFile, tileSizeWidthMultiplier, tileSizeHeightMultiplier);
+    const font = new b82.TextRendererFont(fontName, fontImageFile, tileSizeWidthMultiplier, tileSizeHeightMultiplier, options);
     await font.initAsync();
     b82.TextRenderer.fonts_[fontName] = font;
     return font;
@@ -2325,6 +2565,26 @@ const b8 = {};
       direction
     );
   };
+  b82.TextRenderer.sprRotated = function(ch, x, y, degrees) {
+    const font = b82.TextRenderer.curTiles_;
+    const width = font.getCharWidth();
+    const height = font.getCharHeight();
+    const ctx = b82.Core.offCtx;
+    if (degrees % 360 === 0) {
+      b82.TextRenderer.spr(ch, x, y);
+      return;
+    }
+    ctx.save();
+    try {
+      ctx.imageSmoothingEnabled = false;
+      ctx.translate(Math.round(x) + width / 2, Math.round(y) + height / 2);
+      ctx.rotate(degrees % 360 * Math.PI / 180);
+      ctx.translate(-width / 2, -height / 2);
+      b82.TextRenderer.spr(ch, 0, 0);
+    } finally {
+      ctx.restore();
+    }
+  };
   b82.TextRenderer.drawText = function(x, y, text, fontName) {
     b82.Utilities.checkNumber("x", x);
     b82.Utilities.checkNumber("y", y);
@@ -2344,8 +2604,12 @@ const b8 = {};
         x = x0;
         y += font.getCharHeight();
       } else {
+        const chIndex = charMap.indexOf(ch);
+        if (chIndex < 0) {
+          continue;
+        }
         putxy_(
-          ch,
+          chIndex,
           x,
           y,
           b82.Core.drawState.fgColor,
@@ -2398,8 +2662,7 @@ const b8 = {};
     b82.Utilities.checkNumber("width", width);
     b82.Utilities.checkNumber("height", height);
     b82.Utilities.checkBoolean("fill", fill);
-    b82.Utilities.checkNumber("borderChar", borderChar);
-    const borders = fromBorderChar_(borderChar);
+    const borders = resolveBorders_(borderChar);
     b82.TextRenderer.drawBox(width, height, fill, borders);
   };
   b82.TextRenderer.drawBox = function(width, height, fill = true, borders = {}, fillChar = 0, options = {}) {
@@ -2411,22 +2674,26 @@ const b8 = {};
     const borderBg = options.invertBorder ? oldFg : oldBg;
     const fillFg = options.invertFill ? oldBg : oldFg;
     const fillBg = options.invertFill ? oldFg : oldBg;
+    const north = borders.N ?? borders.H;
+    const south = borders.S ?? borders.H;
+    const east = borders.E ?? borders.V;
+    const west = borders.W ?? borders.V;
     for (let i = 0; i < height; i++) {
       b82.Core.drawState.cursorCol = startCol;
       b82.Core.drawState.cursorRow = startRow + i;
       if (i === 0) {
         b82.color(borderFg, borderBg);
         b82.TextRenderer.printChar(borders.NW);
-        b82.TextRenderer.printChar(borders.H, width - 2);
+        b82.TextRenderer.printChar(north, width - 2);
         b82.TextRenderer.printChar(borders.NE);
       } else if (i === height - 1) {
         b82.color(borderFg, borderBg);
         b82.TextRenderer.printChar(borders.SW);
-        b82.TextRenderer.printChar(borders.H, width - 2);
+        b82.TextRenderer.printChar(south, width - 2);
         b82.TextRenderer.printChar(borders.SE);
       } else {
         b82.color(borderFg, borderBg);
-        b82.TextRenderer.printChar(borders.V);
+        b82.TextRenderer.printChar(west);
         if (fill && width > 2) {
           b82.color(fillFg, fillBg);
           b82.TextRenderer.printChar(fillChar, width - 2);
@@ -2434,7 +2701,7 @@ const b8 = {};
           b82.Core.drawState.cursorCol += width - 2;
         }
         b82.color(borderFg, borderBg);
-        b82.TextRenderer.printChar(borders.V);
+        b82.TextRenderer.printChar(east);
       }
     }
     b82.color(oldFg, oldBg);
@@ -2448,7 +2715,7 @@ const b8 = {};
     const borders = options.borders ?? style.borders;
     const invertBorder = options.invertBorder ?? style.invertBorder;
     const invertFill = options.invertFill ?? style.invertFill;
-    if (!borders) {
+    if (borders === false || borders == null) {
       b82.TextRenderer.printRect(width, height, fillChar);
       return;
     }
@@ -2456,7 +2723,7 @@ const b8 = {};
       width,
       height,
       fill,
-      borders,
+      resolveBorders_(borders),
       fillChar,
       {
         invertBorder,
@@ -2498,41 +2765,42 @@ const b8 = {};
     const fontCol = ch % colCount;
     x = Math.round(x);
     y = Math.round(y);
-    if (bgColor >= 0) {
+    if (!font.multicolor_ && bgColor >= 0) {
       b82.Core.offCtx.fillStyle = b82.Core.getColorHex(bgColor);
       b82.Core.offCtx.fillRect(x, y, chrW, chrH);
     }
-    if (b82.CONFIG.SCREEN_COLORS === 1 && bgColor === fgColor) {
+    if (!font.multicolor_ && b82.CONFIG.SCREEN_COLORS === 1 && bgColor === fgColor) {
       return;
     }
-    if (direction > 0) {
-      b82.Core.offCtx.save();
-      const flipH = (direction & 1) !== 0;
-      const flipV = (direction & 2) !== 0;
-      const translateX = flipH ? chrW : 0;
-      const translateY = flipV ? chrH : 0;
-      b82.Core.offCtx.translate(x + translateX, y + translateY);
-      const scaleX = flipH ? -1 : 1;
-      const scaleY = flipV ? -1 : 1;
-      b82.Core.offCtx.scale(scaleX, scaleY);
-      x = 0;
-      y = 0;
-    }
-    const color = b82.Utilities.clamp(fgColor, 0, b82.CONFIG.COLORS.length - 1);
-    const img = font.getImageForColor(color);
-    b82.Core.offCtx.drawImage(
-      img,
-      fontCol * chrW,
-      fontRow * chrH,
-      chrW,
-      chrH,
-      x,
-      y,
-      chrW,
-      chrH
-    );
-    if (direction > 0) {
-      b82.Core.offCtx.restore();
+    if (direction > 0) b82.Core.offCtx.save();
+    try {
+      if (direction > 0) {
+        const flipH = (direction & 1) !== 0;
+        const flipV = (direction & 2) !== 0;
+        const translateX = flipH ? chrW : 0;
+        const translateY = flipV ? chrH : 0;
+        b82.Core.offCtx.translate(x + translateX, y + translateY);
+        const scaleX = flipH ? -1 : 1;
+        const scaleY = flipV ? -1 : 1;
+        b82.Core.offCtx.scale(scaleX, scaleY);
+        x = 0;
+        y = 0;
+      }
+      const color = font.multicolor_ ? 0 : b82.Utilities.clamp(fgColor, 0, b82.CONFIG.COLORS.length - 1);
+      const img = font.getImageForColor(color);
+      b82.Core.offCtx.drawImage(
+        img,
+        fontCol * chrW,
+        fontRow * chrH,
+        chrW,
+        chrH,
+        x,
+        y,
+        chrW,
+        chrH
+      );
+    } finally {
+      if (direction > 0) b82.Core.offCtx.restore();
     }
     b82.Renderer.markDirty();
   };
@@ -2592,6 +2860,15 @@ const b8 = {};
   b82.TextRenderer.regenColors = function() {
     Object.values(b82.TextRenderer.fonts_).forEach((f) => f.regenColors());
   };
+  function resolveBorders_(border) {
+    if (typeof border === "number") {
+      b82.Utilities.checkInt("border", border);
+      return fromBorderChar_(border);
+    }
+    b82.Utilities.checkObject("border", border);
+    b82.Utilities.assert(!Array.isArray(border), "Border definitions must be objects, not arrays.");
+    return border;
+  }
   function fromBorderChar_(borderChar) {
     const colCount = b82.TextRenderer.curTiles_.getColCount();
     return {
@@ -2610,7 +2887,7 @@ const b8 = {};
       fillChar: style.fillChar ?? 0,
       invertBorder: !!style.invertBorder,
       invertFill: !!style.invertFill,
-      borders: style.borders ?? (style.borderChar != null ? fromBorderChar_(style.borderChar) : null)
+      borders: style.borders ?? (style.borderChar != null ? resolveBorders_(style.borderChar) : null)
     };
   }
 })(b8);
@@ -2633,13 +2910,18 @@ const b8 = {};
      * @param {string} fontImageFile - The URL of the image file for the font.
      * @param {number} [tileWidthMultiplier=1] - The tile width multiplier for the font.
      * @param {number} [tileHeightMultiplier=1] - The tile height multiplier for the font.
+     * @param {Object} [options={}] - Font loading options.
+     * @param {boolean} [options.multicolor=false] - Use one palette-matched image with its original alpha transparency.
      */
-    constructor(fontName, fontImageFile, tileWidthMultiplier = 1, tileHeightMultiplier = 1) {
+    constructor(fontName, fontImageFile, tileWidthMultiplier = 1, tileHeightMultiplier = 1, options = {}) {
       b82.Utilities.checkString("fontName", fontName);
       b82.Utilities.checkString("fontImageFile", fontImageFile);
+      b82.Utilities.checkObject("options", options);
+      b82.Utilities.checkBoolean("options.multicolor", options.multicolor ?? false);
       this.fontName_ = fontName;
       this.fontImageFile_ = fontImageFile;
       this.origImg_ = null;
+      this.multicolor_ = options.multicolor ?? false;
       this.chrImages_ = [];
       this.imageWidth_ = 0;
       this.imageHeight_ = 0;
@@ -2653,9 +2935,9 @@ const b8 = {};
       this.tileHeightMultiplier_ = tileHeightMultiplier;
     }
     /**
-     * Sets up this font from the given character image file. It's assumed to contain the
-     * glyphs arranged in a 16x16 grid, so we will deduce the character size by dividing the
-     * width and height by 16.
+     * Sets up this font from an image containing a regular grid of frames.
+     * Frame size is the engine character size multiplied by the supplied size
+     * multipliers; the image dimensions determine its row and column counts.
      *
      * @returns {Promise<void>}
      */
@@ -2667,7 +2949,9 @@ const b8 = {};
         this.origImg_.width % imageCharWidth === 0 && this.origImg_.height % imageCharHeight === 0,
         `Font ${this.fontName_}: image ${this.fontImageFile_} has dimensions ${this.origImg_.width}x${this.origImg_.height}.`
       );
-      this.origImg_ = await b82.Utilities.makeColorTransparent(this.origImg_);
+      if (!this.multicolor_) {
+        this.origImg_ = await b82.Utilities.makeColorTransparent(this.origImg_);
+      }
       this.charWidth_ = imageCharWidth;
       this.charHeight_ = imageCharHeight;
       this.imageWidth_ = this.origImg_.width;
@@ -2727,13 +3011,13 @@ const b8 = {};
       return this.colCount_;
     }
     /**
-     * Returns the image for a given color number.
+     * Returns the image for a given color number, or the single multicolour image.
      *
      * @param {number} colorNumber - The color number.
-     * @returns {HTMLImageElement} The image for the specified color.
+     * @returns {HTMLCanvasElement} The image for the specified color.
      */
     getImageForColor(colorNumber) {
-      return this.chrImages_[colorNumber];
+      return this.chrImages_[this.multicolor_ ? 0 : colorNumber];
     }
     /**
      * Regenerates the color text images.
@@ -2741,6 +3025,19 @@ const b8 = {};
      * @returns {Promise<void>}
      */
     async regenColors() {
+      if (this.multicolor_) {
+        const canvas = document.createElement("canvas");
+        canvas.width = this.origImg_.width;
+        canvas.height = this.origImg_.height;
+        const ctx = canvas.getContext("2d");
+        ctx.drawImage(this.origImg_, 0, 0);
+        const pixels = ctx.getImageData(0, 0, canvas.width, canvas.height);
+        const lookup = b82.Image.generateColorLookupTable(b82.CONFIG.COLORS);
+        b82.Image.quantiseImageData(pixels, lookup);
+        ctx.putImageData(pixels, 0, 0);
+        this.chrImages_ = [canvas];
+        return;
+      }
       this.chrImages_ = [];
       for (let c2 = 0; c2 < b82.CONFIG.COLORS.length; c2++) {
         const tempCanvas = document.createElement("canvas");
@@ -2847,7 +3144,7 @@ const b8 = {};
     if (localStorage.getItem(STORAGE_KEY)) {
       b82.State.load();
     }
-    b82.data = b82.Utilities.deepMergeByIndex(defaults, b82.data);
+    b82.data = createProxy(b82.Utilities.deepMergeByIndex(defaults, b82.data));
     b82.Utilities.log("State initialized:", b82.data);
   };
   b82.State.clear = function(key = STORAGE_KEY) {
@@ -3053,6 +3350,7 @@ const b8 = {};
       b82.Utilities.checkObject("gameObject", gameObject);
     }
     b82.Utilities.checkInt("frameRate", frameRate);
+    gameObject = gameObject || {};
     const init = gameObject.init || null;
     const update = gameObject.update || null;
     const render = gameObject.render || null;
@@ -3079,6 +3377,9 @@ const b8 = {};
     const currentScene = sceneList[name];
     if (currentScene.init) {
       currentScene.init();
+    }
+    if (activeScene !== name) {
+      return;
     }
     if (currentScene.update || currentScene.render) {
       b82.frame(currentScene.render, currentScene.update, currentScene.frameRate);
@@ -3242,7 +3543,7 @@ const b8 = {};
     randomSeed = (randomSeed * a + c2) % m;
     return randomSeed / m;
   };
-  b82.Random.range = function(min, max) {
+  b82.Random.range = function(min = 0, max = 1) {
     b82.Utilities.checkNumber("min", min);
     b82.Utilities.checkNumber("max", max);
     if (max <= min) {
@@ -3548,7 +3849,7 @@ const b8 = {};
           life: newExplosion.life,
           vx: Math.cos(angle) * speed,
           vy: Math.sin(angle) * speed,
-          g: newExplosion.gravity
+          gravity: newExplosion.gravity
         }
       );
     }
@@ -3556,7 +3857,7 @@ const b8 = {};
   b82.Particles.update = function(dt) {
     for (let i = particles_.length - 1; i >= 0; i--) {
       const p = particles_[i];
-      p.vy += p.g * dt;
+      p.vy += p.gravity * dt;
       p.x += p.vx * dt;
       p.y += p.vy * dt;
       p.life -= dt;
@@ -3820,6 +4121,52 @@ const b8 = {};
     V: ["G3", "B3", "D4", "F4"],
     VIIm: ["B3", "D4", "F4", "A4"]
   };
+  const TONAL_PALETTES = {
+    major: {
+      scaleIntervals: [0, 2, 4, 5, 7, 9, 11],
+      chordMap
+    },
+    naturalMinor: {
+      scaleIntervals: [0, 2, 3, 5, 7, 8, 10],
+      chordMap: {
+        I: ["C4", "Eb4", "G4", "Bb4"],
+        IIIm: ["Eb4", "G4", "Bb4", "D5"],
+        VIm: ["Ab3", "C4", "Eb4", "G4"],
+        IV: ["F4", "Ab4", "C5", "Eb5"],
+        IIm: ["D4", "F4", "Ab4", "C5"],
+        V: ["G3", "Bb3", "D4", "F4"],
+        VIIm: ["Bb3", "D4", "F4", "Ab4"]
+      }
+    },
+    dorian: {
+      scaleIntervals: [0, 2, 3, 5, 7, 9, 10],
+      chordMap: {
+        I: ["C4", "Eb4", "G4", "Bb4"],
+        IIIm: ["Eb4", "G4", "Bb4", "D5"],
+        VIm: ["A3", "C4", "Eb4", "G4"],
+        IV: ["F4", "A4", "C5", "Eb5"],
+        IIm: ["D4", "F4", "A4", "C5"],
+        V: ["G3", "Bb3", "D4", "F4"],
+        VIIm: ["Bb3", "D4", "F4", "A4"]
+      }
+    },
+    mixolydian: {
+      scaleIntervals: [0, 2, 4, 5, 7, 9, 10],
+      chordMap: {
+        I: ["C4", "E4", "G4", "Bb4"],
+        IIIm: ["E4", "G4", "Bb4", "D5"],
+        VIm: ["A3", "C4", "E4", "G4"],
+        IV: ["F4", "A4", "C5", "E5"],
+        IIm: ["D4", "F4", "A4", "C5"],
+        V: ["G3", "Bb3", "D4", "F4"],
+        VIIm: ["Bb3", "D4", "F4", "A4"]
+      }
+    },
+    pentatonic: {
+      scaleIntervals: [0, 2, 4, 7, 9],
+      chordMap
+    }
+  };
   const keyShift = {
     C: 0,
     D: 2,
@@ -3831,28 +4178,54 @@ const b8 = {};
   };
   const instrumentOptions = [0, 1, 2, 3, 4, 5];
   const drumOptions = [6, 7];
-  const SONG_PROFILE_OPTIONS = {
-    phraseBarCount: [2, 2, 4, 4],
+  const SONG_PLAN_OPTIONS = {
     sectionForms: [
-      ["A", "A"],
       ["A", "A_PRIME"],
       ["A", "B"],
       ["A", "B", "A"],
-      ["A", "A", "B", "A"],
+      ["A", "B", "A_PRIME"],
+      ["A", "B", "C"],
       ["A", "A_PRIME", "B", "A"],
+      ["A", "A_PRIME", "B", "C"],
+      ["A", "B", "A_PRIME", "C"],
       ["A", "B", "A", "C"],
-      ["A", "B", "C", "A"]
+      ["A", "B", "C", "A"],
+      ["A", "B", "A_PRIME", "B", "C"],
+      ["A", "A_PRIME", "B", "A_PRIME", "C"]
     ],
-    contourType: ["rise", "fall", "arch", "wave", "hover", "stair"],
+    contours: ["rise", "fall", "arch", "wave", "hover", "stair"],
     cadenceTarget: ["root", "root", "third", "fifth"],
-    motifReuseChance: [50, 60, 70, 80],
-    progressionRotation: [1, 1, 2, 3],
-    altChordLengthBias: [0, 0, 1, -1],
-    registerShape: ["low", "mid", "high"],
-    arpeggioShape: [
-      [0, 1, 2, 1, 3, 2, 1, 2],
-      [0, 2, 1, 2, 0, 2, 3, 2],
-      [0, 1, 0, 2, 1, 2, 1, 3]
+    // Major remains the common home base, while the other palettes provide
+    // predictable but noticeably different moods for some seeds.
+    palettes: ["major", "major", "major", "naturalMinor", "dorian", "mixolydian", "pentatonic"],
+    arrangements: [
+      {
+        name: "build",
+        roles: {
+          A: ["bass", "chords"],
+          A_PRIME: ["bass", "chords", "melody"],
+          B: ["bass", "chords", "arp", "melody"],
+          C: ["bass", "chords", "arp", "melody", "counter", "drums"]
+        }
+      },
+      {
+        name: "wave",
+        roles: {
+          A: ["bass", "chords", "melody"],
+          A_PRIME: ["bass", "chords", "arp", "melody"],
+          B: ["bass", "chords", "counter"],
+          C: ["bass", "chords", "arp", "melody", "counter", "drums"]
+        }
+      },
+      {
+        name: "spotlight",
+        roles: {
+          A: ["bass", "chords", "counter"],
+          A_PRIME: ["bass", "chords", "melody"],
+          B: ["bass", "chords", "arp", "melody", "drums"],
+          C: ["bass", "chords", "arp", "melody", "counter", "drums"]
+        }
+      }
     ]
   };
   const RHYTHM_TEMPLATE_PATTERNS = {
@@ -3902,8 +4275,8 @@ const b8 = {};
     const opts = Object.assign({}, defaultOptions, options);
     b82.Music.currentSongProperties = opts;
     b82.Random.setSeed(opts.seed);
-    var songProfile = createSongProfile(opts.noteCount);
-    var progressionContext = generateChordProgression(opts.noteCount, style, songProfile);
+    var songPlan = createSongPlan(opts.noteCount);
+    var progressionContext = generateChordProgression(opts.noteCount, style, songPlan);
     var roles = style.channels.slice(0, opts.channelCount);
     var parts = roles.map(
       function(role) {
@@ -4008,8 +4381,9 @@ const b8 = {};
     }
     return result;
   }
-  function getChordNotes(key, roman) {
-    const base = chordMap[roman] || chordMap.I;
+  function getChordNotes(key, roman, tonalPalette) {
+    const paletteChordMap = tonalPalette && tonalPalette.chordMap ? tonalPalette.chordMap : chordMap;
+    const base = paletteChordMap[roman] || paletteChordMap.I;
     const shift = keyShift[key] || 0;
     return base.map(
       function(note) {
@@ -4034,54 +4408,33 @@ const b8 = {};
     if (stepInBar === 2 || stepInBar === 6) return 2;
     return 3;
   }
-  function createSongProfile(noteCount) {
+  function createSongPlan(noteCount) {
     var totalBars = Math.max(1, Math.ceil(noteCount / getBarLength()));
-    var phraseBarCount = pickPhraseBarCount(totalBars);
-    var contourType = b82.Random.pick(SONG_PROFILE_OPTIONS.contourType);
-    var cadenceTarget = b82.Random.pick(SONG_PROFILE_OPTIONS.cadenceTarget);
-    var sectionForm = pickSectionForm(totalBars, phraseBarCount);
-    var phraseCount = Math.max(1, Math.ceil(totalBars / phraseBarCount));
+    var sectionForm = pickSectionForm(totalBars);
     return {
-      phraseBarCount,
       sectionForm,
-      phraseCount,
-      contourType,
-      cadenceTarget,
-      motifReuseChance: b82.Random.pick(SONG_PROFILE_OPTIONS.motifReuseChance),
-      progressionRotation: b82.Random.pick(SONG_PROFILE_OPTIONS.progressionRotation),
-      altChordLengthBias: b82.Random.pick(SONG_PROFILE_OPTIONS.altChordLengthBias),
-      melodicFreedom: b82.Random.pick([15, 20, 25, 35]),
-      supportFreedom: b82.Random.pick([8, 12, 18, 24]),
-      rhythmFamily: {
-        bass: b82.Random.int(0, 2),
-        drums: b82.Random.int(0, 2),
-        arp: b82.Random.int(0, 2),
-        chords: b82.Random.int(0, 2),
-        melody: b82.Random.int(0, 2),
-        counter: b82.Random.int(0, 2)
-      },
-      registerShape: b82.Random.pick(SONG_PROFILE_OPTIONS.registerShape),
-      arpeggioShape: b82.Random.pick(SONG_PROFILE_OPTIONS.arpeggioShape)
+      phraseBarCount: getPhraseBarCount(totalBars, sectionForm),
+      contour: b82.Random.pick(SONG_PLAN_OPTIONS.contours),
+      cadenceTarget: b82.Random.pick(SONG_PLAN_OPTIONS.cadenceTarget),
+      tonalPaletteName: b82.Random.pick(SONG_PLAN_OPTIONS.palettes),
+      arrangement: b82.Random.pick(SONG_PLAN_OPTIONS.arrangements)
     };
   }
-  function pickPhraseBarCount(totalBars) {
-    if (totalBars >= 16) {
-      return b82.Random.pick([4, 4, 8]);
-    }
-    if (totalBars >= 8) {
-      return b82.Random.pick([2, 4, 4]);
-    }
-    return b82.Random.pick([2, 2, 4]);
+  function getPhraseBarCount(totalBars, sectionForm) {
+    var barsPerSection = Math.max(2, Math.floor(totalBars / sectionForm.length));
+    if (barsPerSection >= 8) return 8;
+    if (barsPerSection >= 4) return 4;
+    return 2;
   }
-  function pickSectionForm(totalBars, phraseBarCount) {
-    var phraseCapacity = Math.max(1, Math.floor(totalBars / phraseBarCount));
-    var availableForms = SONG_PROFILE_OPTIONS.sectionForms.filter(
+  function pickSectionForm(totalBars) {
+    var phraseCapacity = Math.max(1, Math.floor(totalBars / 2));
+    var availableForms = SONG_PLAN_OPTIONS.sectionForms.filter(
       function(form) {
         return form.length <= phraseCapacity;
       }
     );
     if (availableForms.length === 0) {
-      availableForms = [["A", "A"]];
+      availableForms = [["A", "B"]];
     }
     if (phraseCapacity >= 4) {
       availableForms = availableForms.filter(
@@ -4091,7 +4444,7 @@ const b8 = {};
       );
     }
     if (availableForms.length === 0) {
-      availableForms = SONG_PROFILE_OPTIONS.sectionForms.filter(
+      availableForms = SONG_PLAN_OPTIONS.sectionForms.filter(
         function(form) {
           return form.length <= phraseCapacity;
         }
@@ -4099,31 +4452,32 @@ const b8 = {};
     }
     return b82.Random.pick(availableForms);
   }
-  function generateChordProgression(noteCount, style, songProfile) {
+  function generateChordProgression(noteCount, style, songPlan) {
     var keys = ["C", "D", "Eb", "F", "G", "A", "Bb"];
     var key = b82.Random.pick(keys);
     var progression = b82.Random.pick(PROGRESSIONS).slice();
     var chordLength = b82.Random.pick(style.chordLength || [4, 8, 8, 16]);
-    var altChordLength = adjustChordLength(chordLength, songProfile.altChordLengthBias);
     var barLength = getBarLength();
-    var phraseLength = barLength * songProfile.phraseBarCount;
-    var scale = buildScaleMidi(key, 36, 87);
+    var phraseLength = barLength * songPlan.phraseBarCount;
+    var tonalPalette = TONAL_PALETTES[songPlan.tonalPaletteName] || TONAL_PALETTES.major;
+    var scale = buildScaleMidi(key, tonalPalette.scaleIntervals, 36, 87);
     var chordSequence = [];
     var steps = [];
     for (var i = 0; i < noteCount; i++) {
       var phraseIndex = Math.floor(i / phraseLength);
-      var sectionName = getSectionName(songProfile, phraseIndex);
-      var activeProgression = getSectionProgression(progression, songProfile, sectionName);
-      var activeChordLength = sectionName === "B" ? altChordLength : chordLength;
+      var sectionName = getSectionName(songPlan, phraseIndex);
+      var activeProgression = getSectionProgression(progression, sectionName);
+      var activeChordLength = chordLength;
       var sectionStepIndex = i % phraseLength;
       var sequenceIndex = Math.floor(sectionStepIndex / activeChordLength) % activeProgression.length;
       var roman = activeProgression[sequenceIndex];
-      var chordNotes = getChordNotes(key, roman);
+      var chordNotes = getChordNotes(key, roman, tonalPalette);
       var chordMidi = toMidiList(chordNotes);
       chordSequence.push(roman);
       steps.push({
         index: i,
         key,
+        tonalPaletteName: songPlan.tonalPaletteName,
         scale,
         roman,
         sectionName,
@@ -4141,10 +4495,9 @@ const b8 = {};
       key,
       scale,
       chordLength,
-      altChordLength,
       barLength,
       phraseLength,
-      songProfile,
+      songPlan,
       progression: chordSequence,
       steps
     };
@@ -4167,35 +4520,22 @@ const b8 = {};
   function generateBassNote(noteCount, progressionContext, style) {
     var notes = [b82.Random.pick(instrumentOptions), "|"];
     var pattern = getPartPattern("bass", noteCount, progressionContext, style);
-    var previousMidi = null;
     for (var i = 0; i < noteCount; i++) {
       var step = progressionContext.steps[i];
-      if (!pattern[i]) {
+      if (!pattern[i] || !isRoleActiveInSection("bass", step.sectionName, progressionContext.songPlan)) {
         notes.push(" ");
         continue;
       }
       var rootMidi = normalizeMidiToOctave(step.chordMidi[0], 2);
       var fifthMidi = normalizeMidiToOctave(step.chordMidi[2] || step.chordMidi[0], 2);
-      var candidates = [rootMidi];
-      if (step.stepStrength > 0) {
-        candidates.push(fifthMidi);
-      }
+      var selectedMidi = step.stepStrength > 0 ? fifthMidi : rootMidi;
       if (step.chordEnd && i < noteCount - 1) {
         var nextRoot = normalizeMidiToOctave(
           progressionContext.steps[i + 1].chordMidi[0],
           2
         );
-        candidates.push(moveOneStepToward(rootMidi, nextRoot, progressionContext.scale));
+        selectedMidi = moveOneStepToward(rootMidi, nextRoot, progressionContext.scale);
       }
-      var selectedMidi = chooseCandidateMidi(
-        uniqueNumbers(candidates),
-        previousMidi,
-        {
-          prefer: rootMidi,
-          maxLeap: 7
-        }
-      );
-      previousMidi = selectedMidi;
       notes.push(noteToP1(midiToNote(selectedMidi)));
     }
     notes.push("|");
@@ -4203,57 +4543,32 @@ const b8 = {};
   }
   function generateMelodyNote(role, noteCount, progressionContext, style) {
     var notes = [b82.Random.pick(instrumentOptions), "|"];
-    var songProfile = progressionContext.songProfile;
     var pattern = getPartPattern(role, noteCount, progressionContext, style);
     var phraseLength = progressionContext.phraseLength;
-    var targetOctave = getRoleTargetOctave(role, songProfile);
+    var targetOctave = getRoleTargetOctave(role);
     var previousMidi = null;
-    var previousInterval = null;
-    var motifMemory = {};
     for (var i = 0; i < noteCount; i++) {
       var step = progressionContext.steps[i];
-      if (!pattern[i]) {
+      if (!pattern[i] || !isRoleActiveInSection(role, step.sectionName, progressionContext.songPlan)) {
         notes.push(" ");
         continue;
       }
-      var phraseStep = i % phraseLength;
-      var motifKey = step.sectionName + ":" + String(phraseStep) + ":" + String(step.stepStrength);
-      var candidates = gatherMelodyCandidates(
+      var contourTarget = getContourTargetMidi(
         step,
         progressionContext.scale,
         targetOctave,
-        previousMidi,
-        previousInterval,
-        songProfile
-      );
-      var preferredMidi = getContourPreferredMidi(
-        step,
-        progressionContext.scale,
-        targetOctave,
-        songProfile,
-        phraseStep,
+        progressionContext.songPlan,
+        i % phraseLength,
         phraseLength
       );
-      if (step.barStart || step.phraseEnd) {
-        preferredMidi = getCadenceMidi(step, targetOctave, songProfile);
-        candidates.push(preferredMidi);
-      } else if (motifMemory[motifKey] && b82.Random.chance(songProfile.motifReuseChance)) {
-        preferredMidi = motifMemory[motifKey];
-        candidates.push(preferredMidi);
-      }
-      var selectedMidi = chooseCandidateMidi(
-        uniqueNumbers(candidates),
+      var selectedMidi = getMelodyStepMidi(
+        step,
         previousMidi,
-        {
-          prefer: preferredMidi,
-          maxLeap: step.stepStrength <= 1 ? 7 : 5,
-          preferMotion: !step.barStart && !step.phraseEnd,
-          avoidRepeat: step.stepStrength >= 2,
-          explorationChance: step.stepStrength >= 2 ? songProfile.melodicFreedom : Math.max(5, songProfile.melodicFreedom - 10)
-        }
+        contourTarget,
+        progressionContext.scale,
+        targetOctave,
+        progressionContext.songPlan
       );
-      motifMemory[motifKey] = selectedMidi;
-      previousInterval = previousMidi === null ? null : selectedMidi - previousMidi;
       previousMidi = selectedMidi;
       notes.push(noteToP1(midiToNote(selectedMidi)));
     }
@@ -4262,56 +4577,26 @@ const b8 = {};
   }
   function generateChordNote(role, noteCount, progressionContext, style) {
     var notes = [b82.Random.pick(instrumentOptions), "|"];
-    var songProfile = progressionContext.songProfile;
-    var harmonicRole = resolveHarmonicRole(role, style);
+    var harmonicRole = role;
     var isArpeggio = harmonicRole === "arp";
     var pattern = getPartPattern(harmonicRole, noteCount, progressionContext, style);
-    var phraseLength = progressionContext.phraseLength;
-    var previousMidi = null;
-    var arpeggioShape = songProfile.arpeggioShape;
     for (var i = 0; i < noteCount; i++) {
       var step = progressionContext.steps[i];
-      if (!pattern[i]) {
+      if (!pattern[i] || !isRoleActiveInSection(harmonicRole, step.sectionName, progressionContext.songPlan)) {
         notes.push(" ");
         continue;
       }
-      var targetOctave = getRoleTargetOctave(harmonicRole, songProfile);
-      var candidates = [];
-      var selectionOptions = null;
+      var targetOctave = getRoleTargetOctave(harmonicRole);
+      var chordIndex = 0;
       if (isArpeggio) {
-        var chordIndex = arpeggioShape[i % phraseLength % arpeggioShape.length];
-        candidates.push(
-          normalizeMidiToOctave(
-            step.chordMidi[chordIndex % step.chordMidi.length],
-            targetOctave
-          )
-        );
-        selectionOptions = {
-          prefer: candidates[0],
-          maxLeap: 8
-        };
+        chordIndex = [0, 1, 2, 1, 3, 2, 1, 2][i % 8];
       } else {
-        candidates = getChordSupportCandidates(
-          step,
-          progressionContext.scale,
-          targetOctave,
-          previousMidi,
-          songProfile.supportFreedom
-        );
-        selectionOptions = {
-          prefer: getChordSupportPreferredMidi(step, targetOctave),
-          maxLeap: 5,
-          preferMotion: !step.chordStart,
-          avoidRepeat: !step.chordStart,
-          explorationChance: songProfile.supportFreedom
-        };
+        chordIndex = step.chordStart ? 0 : step.stepStrength <= 1 ? 1 : 2;
       }
-      var selectedMidi = chooseCandidateMidi(
-        uniqueNumbers(candidates),
-        previousMidi,
-        selectionOptions
+      var selectedMidi = normalizeMidiToOctave(
+        step.chordMidi[chordIndex % step.chordMidi.length],
+        targetOctave
       );
-      previousMidi = selectedMidi;
       notes.push(noteToP1(midiToNote(selectedMidi)));
     }
     notes.push("|");
@@ -4322,58 +4607,33 @@ const b8 = {};
     var pattern = getPartPattern("drums", noteCount, progressionContext, style);
     var drumHit = noteToP1("C4");
     for (var i = 0; i < noteCount; i++) {
-      notes.push(pattern[i] ? drumHit : " ");
+      var step = progressionContext.steps[i];
+      var shouldPlay = pattern[i] && isRoleActiveInSection(
+        "drums",
+        step.sectionName,
+        progressionContext.songPlan
+      );
+      notes.push(shouldPlay ? drumHit : " ");
     }
     notes.push("|");
     return compressNotes(notes);
   }
-  function getChordSupportCandidates(step, scale, targetOctave, previousMidi, freedom) {
-    var candidates = step.chordMidi.slice(0, 4).map(
-      function(midi) {
-        return normalizeMidiToOctave(midi, targetOctave);
-      }
-    );
-    if (step.chordStart) {
-      candidates.push(normalizeMidiToOctave(step.chordMidi[0], targetOctave));
-    }
-    if (previousMidi !== null) {
-      candidates = candidates.concat(
-        candidates.filter(
-          function(midi) {
-            return Math.abs(midi - previousMidi) <= 4;
-          }
-        )
-      );
-      if (b82.Random.chance(freedom)) {
-        candidates = candidates.concat(
-          getNearbyScaleCandidates(scale, previousMidi, 1, 2)
-        );
-      }
-    }
-    return uniqueNumbers(candidates);
+  function isRoleActiveInSection(role, sectionName, songPlan) {
+    var roles = songPlan.arrangement.roles[sectionName] || songPlan.arrangement.roles.A;
+    return roles.indexOf(role) !== -1;
   }
-  function getChordSupportPreferredMidi(step, targetOctave) {
-    var preferredIndex = 0;
-    if (!step.chordStart) {
-      preferredIndex = step.stepStrength <= 1 ? 1 : 2;
-    }
-    return normalizeMidiToOctave(
-      step.chordMidi[preferredIndex] || step.chordMidi[0],
-      targetOctave
-    );
-  }
-  function createRolePattern(role, noteCount, style, songProfile, phraseLength) {
+  function createRolePattern(role, noteCount, style, songPlan, phraseLength) {
     var templates = getRoleTemplates(role, style);
     var barLength = getBarLength();
     var pattern = [];
     for (var start = 0; start < noteCount; start += phraseLength) {
       var phraseIndex = Math.floor(start / phraseLength);
-      var sectionName = getSectionName(songProfile, phraseIndex);
+      var sectionName = getSectionName(songPlan, phraseIndex);
       var phrasePattern = [];
-      var baseTemplate = pickSeedTemplate(templates, role, songProfile, sectionName);
+      var baseTemplate = pickSectionTemplate(templates, sectionName);
       var barCount = Math.max(1, Math.ceil(phraseLength / barLength));
       for (var barIndex = 0; barIndex < barCount; barIndex++) {
-        var barPattern = barIndex === 0 ? baseTemplate.slice() : mutateBarPattern(phrasePattern.slice(-barLength), role, style, songProfile, sectionName);
+        var barPattern = barIndex === 0 ? baseTemplate.slice() : mutateBarPattern(phrasePattern.slice(-barLength), role, style, sectionName);
         phrasePattern = phrasePattern.concat(barPattern);
       }
       pattern = pattern.concat(phrasePattern);
@@ -4392,15 +4652,9 @@ const b8 = {};
       role,
       noteCount,
       style,
-      progressionContext.songProfile,
+      progressionContext.songPlan,
       progressionContext.phraseLength
     );
-  }
-  function resolveHarmonicRole(role, style) {
-    if (role === "arp") {
-      return "arp";
-    }
-    return b82.Random.chance(style.arpChance || 30) ? "arp" : "chords";
   }
   function parseRhythmTemplates(patterns) {
     return patterns.map(parseRhythmPattern);
@@ -4413,88 +4667,33 @@ const b8 = {};
     );
   }
   function getRoleTemplates(role, style) {
-    if (role === "bass") {
-      return parseRhythmTemplates(
-        selectBassTemplatePatterns(style)
-      );
-    }
-    if (role === "drums") {
-      return parseRhythmTemplates(
-        selectDrumTemplatePatterns(style)
-      );
-    }
-    if (role === "arp") {
-      return parseRhythmTemplates(
-        selectArpTemplatePatterns(style)
-      );
-    }
-    if (role === "chords") {
-      return parseRhythmTemplates(
-        selectChordTemplatePatterns(style)
-      );
-    }
-    if (role === "counter") {
-      return parseRhythmTemplates(
-        selectCounterTemplatePatterns(style)
-      );
-    }
+    var templateRole = RHYTHM_TEMPLATE_PATTERNS[role] ? role : "melody";
+    var templateFamily = getRhythmTemplateFamily(templateRole, style);
     return parseRhythmTemplates(
-      selectMelodyTemplatePatterns(style)
+      RHYTHM_TEMPLATE_PATTERNS[templateRole][templateFamily]
     );
   }
-  function selectBassTemplatePatterns(style) {
-    var fastestBass = Math.min.apply(null, style.bassInterval || [4, 8]);
-    if (fastestBass <= 2) {
-      return RHYTHM_TEMPLATE_PATTERNS.bass.fast;
+  function getRhythmTemplateFamily(role, style) {
+    switch (role) {
+      case "bass":
+        var fastestBass = Math.min.apply(null, style.bassInterval || [4, 8]);
+        return fastestBass <= 2 ? "fast" : fastestBass <= 4 ? "medium" : "slow";
+      case "drums":
+        var drumDensity = b82.Random.pick(style.drumDensity || [1, 2, 3]);
+        return drumDensity >= 4 ? "heavy" : drumDensity >= 2 ? "medium" : "light";
+      case "arp":
+        return (style.arpChance || 0) >= 80 ? "busy" : "normal";
+      case "chords":
+        return (style.chordDensity || 0) >= 6 ? "dense" : "light";
+      case "counter":
+        return (style.melodyDensity || 0) >= 6 ? "dense" : "light";
+      case "melody":
+      default:
+        if ((style.melodyDensity || 0) <= 2) return "sparse";
+        return (style.melodyDensity || 0) >= 7 ? "dense" : "normal";
     }
-    if (fastestBass <= 4) {
-      return RHYTHM_TEMPLATE_PATTERNS.bass.medium;
-    }
-    return RHYTHM_TEMPLATE_PATTERNS.bass.slow;
   }
-  function selectDrumTemplatePatterns(style) {
-    var density = b82.Random.pick(style.drumDensity || [1, 2, 3]);
-    if (density >= 4) {
-      return RHYTHM_TEMPLATE_PATTERNS.drums.heavy;
-    }
-    if (density >= 2) {
-      return RHYTHM_TEMPLATE_PATTERNS.drums.medium;
-    }
-    return RHYTHM_TEMPLATE_PATTERNS.drums.light;
-  }
-  function selectArpTemplatePatterns(style) {
-    if ((style.arpChance || 0) >= 80) {
-      return RHYTHM_TEMPLATE_PATTERNS.arp.busy;
-    }
-    return RHYTHM_TEMPLATE_PATTERNS.arp.normal;
-  }
-  function selectChordTemplatePatterns(style) {
-    if ((style.chordDensity || 0) >= 6) {
-      return RHYTHM_TEMPLATE_PATTERNS.chords.dense;
-    }
-    return RHYTHM_TEMPLATE_PATTERNS.chords.light;
-  }
-  function selectCounterTemplatePatterns(style) {
-    if ((style.melodyDensity || 0) >= 6) {
-      return RHYTHM_TEMPLATE_PATTERNS.counter.dense;
-    }
-    return RHYTHM_TEMPLATE_PATTERNS.counter.light;
-  }
-  function selectMelodyTemplatePatterns(style) {
-    if ((style.melodyDensity || 0) <= 2) {
-      return RHYTHM_TEMPLATE_PATTERNS.melody.sparse;
-    }
-    if ((style.melodyDensity || 0) >= 7) {
-      return RHYTHM_TEMPLATE_PATTERNS.melody.dense;
-    }
-    return RHYTHM_TEMPLATE_PATTERNS.melody.normal;
-  }
-  function getRoleTargetOctave(role, songProfile) {
-    var registerOffset = {
-      low: -1,
-      mid: 0,
-      high: 1
-    }[songProfile.registerShape] || 0;
+  function getRoleTargetOctave(role) {
     var defaults = {
       bass: 2,
       drums: 4,
@@ -4503,13 +4702,9 @@ const b8 = {};
       counter: 4,
       melody: 5
     };
-    var baseOctave = defaults[role] || 5;
-    if (role === "bass" || role === "drums") {
-      registerOffset = 0;
-    }
-    return b82.Utilities.clamp(baseOctave + registerOffset, 2, 6);
+    return defaults[role] || 5;
   }
-  function mutateBarPattern(pattern, role, style, songProfile, sectionName) {
+  function mutateBarPattern(pattern, role, style, sectionName) {
     var result = pattern.slice();
     var candidateIndexes = role === "drums" ? [2, 3, 5, 6, 7] : [1, 2, 3, 5, 6, 7];
     var changeCount = role === "arp" ? 1 : b82.Random.int(0, 1);
@@ -4523,16 +4718,14 @@ const b8 = {};
       changeCount += 1;
     }
     for (var i = 0; i < changeCount; i++) {
-      var familyOffset = songProfile.rhythmFamily[role] || 0;
-      var index = candidateIndexes[(familyOffset + i + b82.Random.int(0, candidateIndexes.length - 1)) % candidateIndexes.length];
+      var index = candidateIndexes[b82.Random.int(0, candidateIndexes.length - 1)];
       result[index] = !result[index];
     }
     result[0] = pattern[0];
     return result;
   }
-  function pickSeedTemplate(templates, role, songProfile, sectionName) {
-    var familyIndex = songProfile.rhythmFamily[role] || 0;
-    var templateIndex = familyIndex % templates.length;
+  function pickSectionTemplate(templates, sectionName) {
+    var templateIndex = b82.Random.int(0, templates.length - 1);
     if (sectionName === "B") {
       templateIndex = (templateIndex + 1) % templates.length;
     } else if (sectionName === "A_PRIME") {
@@ -4540,15 +4733,15 @@ const b8 = {};
     }
     return templates[templateIndex];
   }
-  function getSectionName(songProfile, phraseIndex) {
-    return songProfile.sectionForm[phraseIndex % songProfile.sectionForm.length];
+  function getSectionName(songPlan, phraseIndex) {
+    return songPlan.sectionForm[phraseIndex % songPlan.sectionForm.length];
   }
-  function getSectionProgression(progression, songProfile, sectionName) {
+  function getSectionProgression(progression, sectionName) {
     if (sectionName === "B") {
-      return rotateArray(progression, songProfile.progressionRotation);
+      return rotateArray(progression, 1);
     }
     if (sectionName === "C") {
-      var contrasted = rotateArray(progression, songProfile.progressionRotation + 1);
+      var contrasted = rotateArray(progression, 2);
       contrasted[0] = "VIm";
       contrasted[contrasted.length - 1] = "V";
       return contrasted;
@@ -4567,18 +4760,9 @@ const b8 = {};
     }
     return result;
   }
-  function adjustChordLength(chordLength, bias) {
-    var supported = [2, 4, 8, 16, 32];
-    var index = supported.indexOf(chordLength);
-    if (index === -1) {
-      return chordLength;
-    }
-    return supported[b82.Utilities.clamp(index + bias, 0, supported.length - 1)];
-  }
-  function buildScaleMidi(key, minMidi, maxMidi) {
+  function buildScaleMidi(key, scaleIntervals, minMidi, maxMidi) {
     var tonic = keyShift[key] || 0;
-    var majorScale = [0, 2, 4, 5, 7, 9, 11];
-    var pitchClasses = majorScale.map(
+    var pitchClasses = scaleIntervals.map(
       function(value) {
         return (value + tonic) % 12;
       }
@@ -4602,9 +4786,6 @@ const b8 = {};
     var target = (octave + 1) * 12;
     var pitchClass = (midi % 12 + 12) % 12;
     return target + pitchClass;
-  }
-  function uniqueNumbers(values) {
-    return Array.from(new Set(values));
   }
   function moveOneStepToward(currentMidi, targetMidi, scale) {
     var orderedScale = scale.slice().sort(
@@ -4631,51 +4812,11 @@ const b8 = {};
     }
     return nearestIndex;
   }
-  function gatherMelodyCandidates(step, scale, targetOctave, previousMidi, previousInterval, songProfile) {
-    var anchor = normalizeMidiToOctave(step.chordMidi[0], targetOctave);
-    var candidates = step.chordMidi.map(
-      function(midi) {
-        return normalizeMidiToOctave(midi, targetOctave);
-      }
-    );
-    if (step.stepStrength >= 2) {
-      candidates = candidates.concat(
-        scale.filter(
-          function(midi) {
-            return Math.abs(midi - anchor) <= 4;
-          }
-        )
-      );
-    }
-    if (step.phraseEnd) {
-      candidates.push(normalizeMidiToOctave(step.chordMidi[0], targetOctave));
-      candidates.push(normalizeMidiToOctave(step.chordMidi[1] || step.chordMidi[0], targetOctave));
-    }
-    candidates = candidates.concat(
-      getMelodicDecorationCandidates(
-        scale,
-        previousMidi,
-        previousInterval,
-        step.stepStrength
-      )
-    );
-    if (previousMidi !== null && b82.Random.chance(songProfile.melodicFreedom)) {
-      candidates = candidates.concat(
-        getNearbyScaleCandidates(
-          scale,
-          previousMidi,
-          1,
-          step.stepStrength >= 2 ? 2 : 1
-        )
-      );
-    }
-    return uniqueNumbers(candidates);
-  }
-  function getContourPreferredMidi(step, scale, targetOctave, songProfile, phraseStep, phraseLength) {
+  function getContourTargetMidi(step, scale, targetOctave, songPlan, phraseStep, phraseLength) {
     var anchorMidi = normalizeMidiToOctave(step.chordMidi[0], targetOctave);
     var ratio = phraseLength <= 1 ? 0 : phraseStep / (phraseLength - 1);
     var degreeOffset = 0;
-    switch (songProfile.contourType) {
+    switch (songPlan.contour) {
       case "rise":
         degreeOffset = Math.round(ratio * 4);
         break;
@@ -4698,33 +4839,30 @@ const b8 = {};
     }
     return findScaleNoteByDegreeOffset(scale, anchorMidi, degreeOffset);
   }
-  function getMelodicDecorationCandidates(scale, previousMidi, previousInterval, stepStrength) {
-    if (previousMidi === null) {
-      return [];
+  function getMelodyStepMidi(step, previousMidi, contourTarget, scale, targetOctave, songPlan) {
+    if (step.phraseEnd) {
+      return getCadenceMidi(step, targetOctave, songPlan);
     }
-    var candidates = [];
-    if (stepStrength >= 2) {
-      candidates.push(moveByScaleDegrees(scale, previousMidi, 1));
-      candidates.push(moveByScaleDegrees(scale, previousMidi, -1));
+    if (previousMidi === null || step.barStart) {
+      return getNearestChordMidi(step, contourTarget, targetOctave);
     }
-    if (previousInterval !== null && previousInterval !== 0) {
-      var direction = previousInterval > 0 ? 1 : -1;
-      candidates.push(moveByScaleDegrees(scale, previousMidi, direction));
-      candidates.push(moveByScaleDegrees(scale, previousMidi, -direction));
-    }
-    return uniqueNumbers(
-      candidates.filter(
-        function(midi) {
-          return midi !== null;
-        }
-      )
-    );
+    return moveOneStepToward(previousMidi, contourTarget, scale);
   }
-  function getCadenceMidi(step, targetOctave, songProfile) {
+  function getNearestChordMidi(step, targetMidi, targetOctave) {
+    var nearestMidi = normalizeMidiToOctave(step.chordMidi[0], targetOctave);
+    for (var i = 1; i < step.chordMidi.length; i++) {
+      var candidate = normalizeMidiToOctave(step.chordMidi[i], targetOctave);
+      if (Math.abs(candidate - targetMidi) < Math.abs(nearestMidi - targetMidi)) {
+        nearestMidi = candidate;
+      }
+    }
+    return nearestMidi;
+  }
+  function getCadenceMidi(step, targetOctave, songPlan) {
     var chordIndex = 0;
-    if (songProfile.cadenceTarget === "third") {
+    if (songPlan.cadenceTarget === "third") {
       chordIndex = 1;
-    } else if (songProfile.cadenceTarget === "fifth") {
+    } else if (songPlan.cadenceTarget === "fifth") {
       chordIndex = 2;
     }
     return normalizeMidiToOctave(
@@ -4841,6 +4979,7 @@ const b8 = {};
     options = options || {};
     b82.Utilities.checkArray("choices", choices);
     b82.Utilities.checkObject("options", options);
+    const customBorders = options.borders ?? options.borderChar;
     options = Object.assign(
       {
         title: "",
@@ -4864,7 +5003,7 @@ const b8 = {};
     options.prompt = b82.wrapText(options.prompt, b82.CONFIG.SCREEN_COLS - 2 * options.padding - 2 * (options.border ? 1 : 0));
     const promptSize = b82.TextRenderer.measure(options.prompt);
     const prompt01 = options.prompt ? 1 : 0;
-    const border01 = options.borderChar ? 1 : 0;
+    const border01 = options.border ? 1 : 0;
     let choicesCols = 0;
     const choicesRows = choices.length;
     choices.forEach(
@@ -4889,12 +5028,13 @@ const b8 = {};
         totalRows,
         {
           style: options.style,
-          fill: true
+          fill: true,
+          borders: options.border ? customBorders : false
         }
       );
     }
     if (!options.style && options.border) {
-      b82.TextRenderer.printBox(totalCols, totalRows, true, options.borderChar);
+      b82.TextRenderer.printBox(totalCols, totalRows, true, options.borders ?? options.borderChar);
     }
     if (options.title) {
       const t = " " + options.title + " ";
@@ -4976,10 +5116,17 @@ const b8 = {};
   document.addEventListener(
     "b8.initComplete",
     () => {
-      b82.Inventory.reset();
+      b82.Inventory.init();
     },
     { once: true }
   );
+  b82.Inventory.init = function() {
+    var _a, _b, _c;
+    if (!b82.data) b82.State.init({});
+    (_a = b82.data).inventory ?? (_a.inventory = {});
+    (_b = b82.data.inventory).counts ?? (_b.counts = {});
+    (_c = b82.data.inventory).flags ?? (_c.flags = {});
+  };
   b82.Inventory.reset = function() {
     b82.data.inventory = {
       counts: {},
@@ -5011,12 +5158,14 @@ const b8 = {};
     const out = [];
     const counts = b82.data.inventory.counts;
     const isRegex = match instanceof RegExp;
+    const regex = isRegex ? new RegExp(match.source, match.flags) : null;
     if (!isRegex) b82.Utilities.checkString("match", match);
     for (const id in counts) {
       if (!Object.hasOwn(counts, id)) continue;
       const count = counts[id];
       if (count <= 0) continue;
-      if (isRegex && match.test(id) || // If `match` is a regex, test the ID
+      if (regex) regex.lastIndex = 0;
+      if (isRegex && regex.test(id) || // Test each ID independently.
       !isRegex && id.includes(match)) {
         out.push({ id, count });
       }
@@ -5026,7 +5175,7 @@ const b8 = {};
 })(b8);
 (function(b82) {
   b82.Intro = {};
-  const bgIntro = `mBqYHoMBBACDAAMEgwADBIMBBACDAQQAgwADBIMAAwSDAQQAgwEEAIMBBACDAw8EgwMPBIMBBACDAQQAgwEEAIMBBACDAQQAgwEEAIMBBACDAQQAgwEEAIMBBACDAQQAgwEEAAAPAAAPAJgegwEEAIMAAwSDAAMEgwADBIMBBACDGHoDBIMYmQMEgwEEAIMBBACDAQQAgwMDBIMDAwSDAQQAgwEEAIMYKQMEgxgpAwSDAQQAgwEEAIMBBACDAQQAgwEEAIMABASDAAQEgwAEBAAPAAAPAJgegwEEAIMBBACDAQQAgwEEAIMBBACDAQQAgwEEAIMBBACDAQQAgwEEAIMBBACDAQQAgwEEAIMXAwSDAQMEgxiXDwODGBgDBIMBBACDAQQAgwEEAIMBBACDAAQEgwMDBIMBBAAADwAADwCYHoMPBQSDAQQAgwEEAIMBBACDAQQAgwEEAIMBBACDAQQAgwEEAIMBBACDAQQAgwEEAIMBBACDAQQAgwEEAIMBBACDAQQAgwEEAIMBBACDAQQAgwEEAIMPBQSDAQQAgwEEAAAPAAAPAJgegwEEAIMBBACDAQQAgxhyAwSDGD0DBIMYPQMEgxg9AwSDGD0DBIMYPQMEgxg9AwSDGD0DBIMYPQMEgxg9AwSDGD0DBIMYPQMEgxhzAwSDGB0FBIMBBACDEQMEgxEDBIMBBACDAAQEgwEEAIMPBQQADwAADwCYHoMBBACDAQQAgwEEAIMYTgMEgxicBA+DEw8EgwAPBIMBDwSDGGEED4MADwSDAQ8EgxhhBA+DAA8EgxicBA+DEw8EgxhQAwSDGCsFBIMBBACDEQMEgxEDBIMADwSDAAQEgwEEAIMBBAAADwAADwCYHoMBBACDAQQAgwEEAIMYTgMEgwEPBIMYpgQPgwAPBIMBDwSDGGEED4MADwSDAwQPgxhhBA+DAA8EgxiuBA+DGCUPBIMYUAMEgxgrBQSDAQQAgwEEAIMBBACDAQQAgwAEBIMABASDAAQEAA8AAA8AmB6DAQQAgxEDBIMRAwSDGE4DBIMYrgQPgxglDwSDAA8EgwMED4MBDwSDAA8EgwEPBIMBDwSDAA8EgwMED4MADwSDGFADBIMYKwEEgwEEAIMBBACDAQQAgwEEAIMBBACDAQQAgwEEAAAPAAAPAJgegwEEAIMRAwSDEQMEgxhOAwSDAQQAgwEEAIMADwSDAQQAgwEEAIMBBACDAQQAgwEEAIMBBACDAQQAgwEEAIMYUAMEgxgrAQSDAQQAgwEEAIMBBACDAQQAgwEEAIMBBACDAQQAAA8AAA8AmB6DAQQAgwEEAIMBBACDGE4DBIMBCgSDGCwECoMBCgSDAQQAgwMECoMBBACDAQoEgxgoCgSDAQoEgwEEAIMBCgSDGFADBIMYKwUEgxAFBIMBBACDAQQAgwEEAIMBBACDAQQAgwEEAAAPAAAPAJgegwEEAIMYKQMEgwEEAIMYTgMEgwEKBIMBCgSDAQoEgwEEAIMBCgSDAQQAgwEKBIMDBAqDAwQKgwEEAIMBCgSDGFADBIMYKwUEgwEEAIMBBACDAQQAgwEEAIMBBACDAQQAgwEEAAAPAAAPAJgegxiXDwODGJcPA4MYGAMEgxhOAwSDAwQKgxgsCgSDAQoEgwEEAIMBCgSDAQQAgwEKBIMYKAQKgwEKBIMBBACDAwQKgxhQAwSDGCsBBIMBBACDAQQAgwMDBIMDAwSDAQQAgwEEAIMBBAAADwAADwCYHoMBBACDAQQAgwEEAIMYhAMEgxhhAwSDGGEDBIMYYQMEgxhhAwSDGGEDBIMYYQMEgxhhAwSDGGEDBIMYYQMEgxhhAwSDGGEDBIMYhQMEgxgrBQSDAQQAgwEEAIMBBACDAQQAgwEEAIMBBACDAQQAAA8AAA8AmB6DAQQAgwEEAIMBBACDGC4FBIMYGQQFgxgZBAWDGBkEAYMYGQQBgxgZBAWDGBkEBYMYGQQFgxgZBAGDGBkEBYMYGQQBgxgZBAWDGBkEBYMYLwUEgwEEAIMBBACDGKwDBIMYNwMEgxg3AwSDGFsDBIMYNwMEAA8AAA8AmB6DGDcDBIMYNwMEgxg4AwSDAQQAgwEEAIMBBACDAQQAgwEEBIMBBASDAQQEgwEEBIMBBASDAQQAgwEEAIMBBACDAQQAgxkB5QMEgwEEAIMBBACDAQQAgwEEAIMBBACDAQQAgwEEAAAPAAAPAJgegwEEAIMBBACDGEoDBIMBBACDAQQAgwAFBIMABQSDAAUEgwAFBIMDAwSDAwMEgwMDBIMBBACDAQQAgwEEAIMBBACDAQQAgwEEAIMBBACDAQQAgwEEAIMBBACDAQQAgwEEAAAPAAAPAJgegwAPBIMBBACDGFoDBIMYNwMEgxibAwSDAQQAgwEEAIMBBACDAQQAgwMPBIMDAwSDAwMEgwAFBIMBBACDAQQAgwEEAIMBBACDAQQAgwEEAIMBBACDAQQAgwADBIMAAwSDAAMEAA8AAA8AmB6DGBwKBIMYHQoEgwEEAIMBBACDAQQAgwEEAIMBBACDAQQAgwEEAIMBBACDAQQAgwEEAIMBBACDAQQAgwEEAIMBBACDGCkDBIMBBACDAQQAgwEEAIMBBACDAQQAgwEEAIMBBAAADwAADwCYHoMYLgoEgxgvCgSDAQQAgwEEAIMBBACDAQQAgwEEAIMBBACDGCkDBIMYKQMEgwEEAIMBBACDAQQAgwEEAIMBBACDFwMEgwEDBIMYGAMEgwADBIMBBACDGHQDBIMYhgMEgwAFBIMBBAAADwAADwCYHoMBBACDAQQAgwEEAIMADwSDAAMEgwADBIMBBACDFwMEgwIDBIMBAwSDGBgDBIMBBACDAQQAgwEEAIMBBACDAQQAgwEEAIMAAwSDAAMEgxh0AwSDGQFsBQSDAQQAgxkBRgUEgwEEAAAPAAAPAJgegxYDBIMYKAMEgwEEAIMBBACDGHQDBIMQAwSDAQQAgwEEAIMBBACDAAMEgwADBIMBBACDAQQAgwEEAIMWAwSDGCgDBIMYdAMEgxiGAwSDGQFsBQSDAAUEgwAFBYMBBQSDAQUEgwEFBAAPAAAPAJgegxgoBQODAAUDgxgoAwSDGHQDBIMBBACDAQQAgw0FBIMBBACDAQQAgxh0AwSDGIYDBIMWAwSDGCgDBIMWAwSDAQMEgwEDBIMQAwSDGLQFBIMAAQWDAwEFgwAFBYMBBQSDAQUEgwEFBAAPAAAPAJgegwEFBIMYKAUDgwAFA4MYKAMEgxi4BQSDAQQAgwEEAIMYhgMEgxh0AwSDGLgFBIMPAwSDCwMEgwEDBIMBAwSDGQFqBQODAQMEgxicBQODAAMFgwABBYMBBQSDAAUFgw8BBYMBBQSDAQUEAA8AAA8AmB6DAwEFgwEFBIMBBQSDAQUEgwEFBIMBBQSDAQUEgwEFBIMBBQSDAQUEgwEFBIMBBQSDAQUEgwEFBIMBBQSDAQUEgwEFBIMBBQSDDwEFgxEBBYMPAQWDAwUBgwEFBIMBBQQADwAADwCWgxEBBYMRAQWDAwEFgwMBBYMDAQWDAwEFgwAPBYMDAQWDAwEFgwAPBYMADwWDAA8FgwMBBYMADwWDAA8FgwAPBYMPAQWDCwEFgxEBBYMLAQWDGFgFAYMADwGWgwAPAYMQAQWDAA8FgwAPBYMADwWDAA8FgwAPBYMBAQWDEAEFgwAPBYMADwWDAA8FgwAPBYMADwWDCQEFgwAPBYMADwWDBAEFgwAPAYMADwGDAA8BgwAFAQ==`;
+  const bgIntro = `mBmYLIcBBAD0oPb2hwEEAPSg9vaHAQQA9KD29ocBBAD0oPb2hwEEAPSg9vaHAQQA9KD29ocBBAD0oPb2hwEEAPSg9vaHAQQA9KD29ocBBAD0oPb2hwEEAPSg9vaHAQQA9KD29oMBBACDAAMEgwADBIMBBACDAQQAgwADBIMAAwSDAQQAgwEEAIMBBACDAw8EgwMPBIMBBACDAQQAgwEEAIMBBACDAQQAgwEEAIMBBACDAQQAhwEEAPSg9vaHAQQA9KD29ocBBAD0oPb2hwEEAPSg9vaHAQQA9KD29ocBBAD0oPb2hwEEAPSg9vaHAQQA9KD29ocBBAD0oPb2hwEEAPSg9vaHAQQA9KD29ocBBAD0oPb2mCyHAQQA9KD29ocBBAD0oPb2hwEEAPSg9vaHAQQA9KD29ocBBAD0oPb2hwEEAPSg9vaHAQQA9KD29ocBBAD0oPb2hwEEAPSg9vaHAQQA9KD29ocBBAD0oPb2hwEEAPSg9vaDAQQAgwADBIMAAwSDAAMEgwEEAIMYegMEgxiZAwSDAQQAgwEEAIMBBACDAwMEgwMDBIMBBACDAQQAgxgpAwSDGCkDBIMBBACDAQQAgwEEAIMBBACHAQQA9KD29ocBBAD0oPb2hwEEAPSg9vaHAQQA9KD29ocBBAD0oPb2hwEEAPSg9vaHAQQA9KD29ocBBAD0oPb2hwEEAPSg9vaHAQQA9KD29ocBBAD0oPb2hwEEAPSg9vaYLIcBBAD0oPb2hwEEAPSg9vaHAQQA9KD29ocBBAD0oPb2hwEEAPSg9vaHAQQA9KD29ocBBAD0oPb2hwEEAPSg9vaHAQQA9KD29ocBBAD0oPb2hwEEAPSg9vaHAQQA9KD29oMBBACDAQQAgwEEAIMBBACDAQQAgwEEAIMBBACDAQQAgwEEAIMBBACDAQQAgwEEAIMBBACDFwMEgwEDBIMYlw8DgxgYAwSDAQQAgwEEAIMBBACHAQQA9KD29ocBBAD0oPb2hwEEAPSg9vaHAQQA9KD29ocBBAD0oPb2hwEEAPSg9vaHAQQA9KD29ocBBAD0oPb2hwEEAPSg9vaHAQQA9KD29ocRAwT0oPb2hxEDBPSg9vaYLIcBBAD0oPb2hwEEAPSg9vaHAQQA9KD29ocBBAD0oPb2hxEDBPSg9vaHEQME9KD29ocBBAD0oPb2hwEEAPSg9vaHAQQA9KD29ocBBAD0oPb2hwEEAPSg9vaHAQQA9KD29oMPBQSDAQQAgwEEAIMBBACDAQQAgwEEAIMBBACDAQQAgwEEAIMBBACDAQQAgwEEAIMBBACDAQQAgwEEAIMBBACDAQQAgwEEAIMBBACDAQQAhwEEAPSg9vaHAQQA9KD29ocBBAD0oPb2hwEEAPSg9vaHAQQA9KD29ocBBAD0oPb2hxkB5QME9KD29ocBBAD0oPb2hwEEAPSg9vaHAQQA9KD29ocRAwT0oPb2hxEDBPSg9vaYLIcBBAD0oPb2hwEEAPSg9vaHAQQA9KD29ocBBAD0oPb2hwEEAPSg9vaHAQQA9KD29ocBBAD0oPb2hwEEAPSg9vaHAQQA9KD29ocBBAD0oPb2hwEEAPSg9vaHAQQA9KD29oMBBACDAQQAgwEEAIMYcgMEgxg9AwSDGD0DBIMYPQMEgxg9AwSDGD0DBIMYPQMEgxg9AwSDGD0DBIMYPQMEgxg9AwSDGD0DBIMYcwMEgxgdBQSDAQQAgxEDBIMRAwSHAQQA9KD29ocBBAD0oPb2hwEEAPSg9vaHAQQA9KD29ocBBAD0oPb2hwEEAPSg9vaHAQQA9KD29ocBBAD0oPb2hwEEAPSg9vaHAQQA9KD29ocBBAD0oPb2hwEEAPSg9vaYLIcBBAD0oPb2hwEEAPSg9vaHAQQA9KD29ocBBAD0oPb2hwEEAPSg9vaHAQQA9KD29ocBBAD0oPb2hwEEAPSg9vaHAQQA9KD29ocBBAD0oPb2hwEEAPSg9vaHAQQA9KD29oMBBACDAQQAgwEEAIMYTgMEgxicBA+DEw8EgwAPBIMBDwSDGGEED4MADwSDAQ8EgxhhBA+DAA8EgxicBA+DEw8EgxhQAwSDGCsFBIMBBACDEQMEgxEDBIcBBAD0oPb2hwEEAPSg9vaHAQQA9KD29ocBBAD0oPb2hwEEAPSg9vaHAQQA9KD29ocBBAD0oPb2hwEEAPSg9vaHAQQA9KD29ocBBAD0oPb2hwEEAPSg9vaHAQQA9KD29pgshwEEAPSg9vaHAQQA9KD29ocBBAD0oPb2hwEEAPSg9vaHAQQA9KD29ocBBAD0oPb2hwEEAPSg9vaHAQQA9KD29ocBBAD0oPb2hwEEAPSg9vaHAQQA9KD29ocBBAD0oPb2gwEEAIMBBACDAQQAgxhOAwSDAQ8EgximBA+DAA8EgwEPBIMYYQQPgwAPBIMDBA+DGGEED4MADwSDGK4ED4MYJQ8EgxhQAwSDGCsFBIMBBACDAQQAgwEEAIcBBAD0oPb2hwEEAPSg9vaHAQQA9KD29ocBBAD0oPb2hwEEAPSg9vaHAQQA9KD29ocBBAD0oPb2hwEEAPSg9vaHAQQA9KD29ocBBAD0oPb2hwEEAPSg9vaHAQQA9KD29pgshwEEAPSg9vaHAQQA9KD29ocBBAD0oPb2hwEEAPSg9vaHAQQA9KD29ocBBAD0oPb2hxgpAwT0oPb2hwEEAPSg9vaHAQQA9KD29ocBBAD0oPb2hwEEAPSg9vaHAQQA9KD29oMBBACDEQMEgxEDBIMYTgMEgxiuBA+DGCUPBIMADwSDAwQPgwEPBIMADwSDAQ8EgwEPBIMADwSDAwQPgwAPBIMYUAMEgxgrAQSDAQQAgwEEAIMBBACHAQQA9KD29ocBBAD0oPb2hwEEAPSg9vaHAQQA9KD29ocBBAD0oPb2hwEEAPSg9vaHAQQA9KD29ocBBAD0oPb2hwEEAPSg9vaHAQQA9KD29ocBBAD0oPb2hwEEAPSg9vaYLIcBBAD0oPb2hwEEAPSg9vaHAQQA9KD29ocBBAD0oPb2hwEEAPSg9vaHFwME9KD29ocBAwT0oPb2hxgYAwT0oPb2hwEEAPSg9vaHAQQA9KD29ocBBAD0oPb2hwEEAPSg9vaDAQQAgxEDBIMRAwSDGE4DBIMBBACDAQQAgwAPBIMBBACDAQQAgwEEAIMBBACDAQQAgwEEAIMBBACDAQQAgxhQAwSDGCsBBIMBBACDAQQAgwEEAIcBBAD0oPb2hwEEAPSg9vaHAQQA9KD29ocBBAD0oPb2hwEEAPSg9vaHAQQA9KD29ocBBAD0oPb2hxEDBPSg9vaHEQME9KD29ocBBAD0oPb2hwEEAPSg9vaHAQQA9KD29pgshwEEAPSg9vaHAQQA9KD29ocBBAD0oPb2hwEEAPSg9vaHAQQA9KD29ocBBAD0oPb2hwEEAPSg9vaHAQQA9KD29ocBBAD0oPb2hwEEAPSg9vaHAQQA9KD29ocBBAD0oPb2gwEEAIMBBACDAQQAgxhOAwSDAQoEgxgsBAqDAQoEgwEEAIMDBAqDAQQAgwEKBIMYKAoEgwEKBIMBBACDAQoEgxhQAwSDGCsFBIMQBQSDAQQAgwEEAIcBBAD0oPb2hwEEAPSg9vaHAQQA9KD29ocBBAD0oPb2hwEEAPSg9vaHAQQA9KD29ocBBAD0oPb2hxEDBPSg9vaHEQME9KD29ocBBAD0oPb2hwEEAPSg9vaHAQQA9KD29pgshwEEAPSg9vaHAQQA9KD29ocBBAD0oPb2hxEDBPSg9vaHEQME9KD29ocBBAD0oPb2hwEEAPSg9vaHAQQA9KD29ocBBAD0oPb2hwEEAPSg9vaHAQQA9KD29ocBBAD0oPb2gwEEAIMYKQMEgwEEAIMYTgMEgwEKBIMBCgSDAQoEgwEEAIMBCgSDAQQAgwEKBIMDBAqDAwQKgwEEAIMBCgSDGFADBIMYKwUEgwEEAIMBBACDAQQAhwEEAPSg9vaHAQQA9KD29ocBBAD0oPb2hxiaAwT0oPb2hwEEAPSg9vaHAQQA9KD29ocBBAD0oPb2hwEEAPSg9vaHAQQA9KD29ocBBAD0oPb2hwEEAPSg9vaHAQQA9KD29pgshwEEAPSg9vaHAQQA9KD29ocBBAD0oPb2hxEDBPSg9vaHEQME9KD29ocBBAD0oPb2hwEEAPSg9vaHAQQA9KD29ocBBAD0oPb2hwEEAPSg9vaHAQQA9KD29ocXAwT0oPb2gxiXDwODGJcPA4MYGAMEgxhOAwSDAwQKgxgsCgSDAQoEgwEEAIMBCgSDAQQAgwEKBIMYKAQKgwEKBIMBBACDAwQKgxhQAwSDGCsBBIMBBACDAQQAgwMDBIcBBAD0oPb2hwEEAPSg9vaHAQQA9KD29ocYSAME9KD29ocBBAD0oPb2hwEEAPSg9vaHAQQA9KD29ocBBAD0oPb2hwEEAPSg9vaHAQQA9KD29ocBBAD0oPb2hwEEAPSg9vaYLIcBBAD0oPb2hwEEAPSg9vaHAQQA9KD29ocBBAD0oPb2hwEEAPSg9vaHAQQA9KD29ocBBAD0oPb2hwEEAPSg9vaHAQQA9KD29ocBBAD0oPb2hwEEAPSg9vaHAQQA9KD29oMBBACDAQQAgwEEAIMYhAMEgxhhAwSDGGEDBIMYYQMEgxhhAwSDGGEDBIMYYQMEgxhhAwSDGGEDBIMYYQMEgxhhAwSDGGEDBIMYhQMEgxgrBQSDAQQAgwEEAIMBBACHAQQA9KD29ocBBAD0oPb2hwEEAPSg9vaHGH4DBPSg9vaHGDcDBPSg9vaHGDcDBPSg9vaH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`;
   b82.Intro.loading = async function() {
     const prefix = "8> ";
     b82.color(0, 4);
@@ -5037,7 +5186,10 @@ const b8 = {};
   };
   b82.Intro.splash = async function() {
     const titleScreen = b82.Tilemap.load(bgIntro);
-    b82.locate(0, 0);
+    b82.cls();
+    const titleX = Math.floor((b82.CONFIG.SCREEN_COLS - titleScreen[0].length) / 2);
+    const titleY = 0;
+    b82.locate(titleX, titleY);
     b82.Tilemap.draw(titleScreen);
     let message = "Click to start";
     if (b82.Core.isTouchDevice()) message = "Tap to start";
@@ -5094,6 +5246,7 @@ const b8 = {};
         // if true, gameplay polling should be blocked
         passthrough: opts.passthrough ?? false,
         // if true, still allow gameplay justPressed
+        rawKeys: !!opts.rawKeys,
         queue: []
       }
     );
@@ -5138,20 +5291,21 @@ const b8 = {};
   b82.Input.onKeyDown = function(e) {
     const keys = b82.Input.getKeys(e.key);
     const ctx = active_();
+    const readKeys = ctx.rawKeys ? [e.key] : keys;
     preventDefaultKeyBehaviour_(e);
     addKeysToSet_(keysHeldRaw_, keys);
     if (!ctx.capture || ctx.passthrough) {
       addKeysToSet_(gameJustPressed_, keys);
     }
     if (ctx.capture) {
-      ctx.queue.push(keys);
+      ctx.queue.push(readKeys);
       if (b82.Core.hasPendingAsync("b8.Async.key")) {
         b82.Core.resolveAsync("b8.Async.key", ctx.queue.shift());
       }
       return;
     }
     if (b82.Core.hasPendingAsync("b8.Async.key")) {
-      b82.Core.resolveAsync("b8.Async.key", keys);
+      b82.Core.resolveAsync("b8.Async.key", readKeys);
     }
   };
   b82.Input.onKeyUp = function(e) {
@@ -5229,7 +5383,7 @@ const b8 = {};
     pointer_.tapY = null;
   };
   b82.Input.readLine = async function(prompt2 = "Enter text:", initString = "", maxLen = 100, maxWidth = -1) {
-    return b82.Input.withContext("text", { capture: true }, async () => {
+    return b82.Input.withContext("text", { capture: true, rawKeys: true }, async () => {
       if (prompt2 && prompt2.length > 0) {
         b82.print(prompt2 + "\n> ");
       }
@@ -5254,41 +5408,44 @@ const b8 = {};
     let curPos = 0;
     const cursorWasVisible = b82.Core.drawState.cursorVisible;
     b82.CursorRenderer.setCursorVisible(true);
-    while (true) {
-      b82.Core.setCursorLocation(curCol, curRow);
-      b82.TextRenderer.print(curStrings[curPos] || "");
-      const keys = await b82.Input.readKeyAsync();
-      for (const key of keys) {
-        if (key === "Backspace") {
-          if (curStrings[curPos].length === 0) {
-            if (curPos === 0) {
-              continue;
+    try {
+      while (true) {
+        b82.Core.setCursorLocation(curCol, curRow);
+        b82.TextRenderer.print(curStrings[curPos] || "");
+        const keys = await b82.Input.readKeyAsync();
+        for (const key of keys) {
+          if (key === "Backspace") {
+            if (curStrings[curPos].length === 0) {
+              if (curPos === 0) {
+                continue;
+              }
+              curPos--;
+              curRow--;
             }
-            curPos--;
-            curRow--;
-          }
-          curStrings[curPos] = curStrings[curPos].length > 0 ? curStrings[curPos].substring(0, curStrings[curPos].length - 1) : curStrings[curPos];
-          b82.Core.setCursorLocation(curCol + b82.TextRenderer.measure(curStrings[curPos]).cols, curRow);
-          b82.TextRenderer.print(" ");
-          b82.Sfx.play(b82.CONFIG.SFX.TYPING);
-        } else if (key === "Enter") {
-          b82.CursorRenderer.setCursorVisible(cursorWasVisible);
-          b82.Sfx.play(b82.CONFIG.SFX.TYPING);
-          return curStrings.join("");
-        } else if (key.length === 1) {
-          if (curStrings.join("").length < maxLen || maxLen === -1) {
-            curStrings[curPos] += key;
-            if (maxWidth !== -1 && curStrings[curPos].length >= maxWidth) {
-              b82.TextRenderer.print(curStrings[curPos].charAt(curStrings[curPos].length - 1));
-              curCol = startCol;
-              curPos++;
-              curStrings[curPos] = "";
-              curRow++;
+            curStrings[curPos] = curStrings[curPos].length > 0 ? curStrings[curPos].substring(0, curStrings[curPos].length - 1) : curStrings[curPos];
+            b82.Core.setCursorLocation(curCol + b82.TextRenderer.measure(curStrings[curPos]).cols, curRow);
+            b82.TextRenderer.print(" ");
+            b82.Sfx.play(b82.CONFIG.SFX.TYPING);
+          } else if (key === "Enter") {
+            b82.Sfx.play(b82.CONFIG.SFX.TYPING);
+            return curStrings.join("");
+          } else if (key.length === 1) {
+            if (curStrings.join("").length < maxLen || maxLen === -1) {
+              curStrings[curPos] += key;
+              if (maxWidth !== -1 && curStrings[curPos].length >= maxWidth) {
+                b82.TextRenderer.print(curStrings[curPos].charAt(curStrings[curPos].length - 1));
+                curCol = startCol;
+                curPos++;
+                curStrings[curPos] = "";
+                curRow++;
+              }
             }
+            b82.Sfx.play(b82.CONFIG.SFX.TYPING);
           }
-          b82.Sfx.play(b82.CONFIG.SFX.TYPING);
         }
       }
+    } finally {
+      b82.CursorRenderer.setCursorVisible(cursorWasVisible);
     }
   }
   const readPrompt = async function(promptString = "Enter text:", initString = "", maxLen = 100, maxWidth = -1) {
@@ -5298,6 +5455,7 @@ const b8 = {};
     do {
       await b82.Async.wait(0.333);
       textInput = prompt(promptString, initString);
+      if (textInput === null) return "";
       textInput = textInput.trim();
       textInput = textInput.split("").filter((char) => allowedChars.includes(char)).join("");
       if (maxLen !== -1) {
@@ -5312,6 +5470,7 @@ const b8 = {};
       name: "game",
       capture: false,
       passthrough: true,
+      rawKeys: false,
       queue: []
     };
   }
@@ -5379,13 +5538,16 @@ const b8 = {};
   };
   b82.Image.loadImageAsync = async function(src) {
     return new Promise(
-      (resolver) => {
+      (resolve, reject) => {
         const img = new Image();
         img.crossOrigin = "anonymous";
+        img.onload = () => resolve(img);
+        img.onerror = () => reject(new Error(`Failed to load image: ${src}`));
         img.src = src;
-        img.onload = () => resolver(img);
       }
-    );
+    ).catch((error) => {
+      b82.Utilities.fatal(error);
+    });
   };
   b82.Image.findClosestColorUsingLookup = function(r, g, b, lookupTable, bucketSize = 4) {
     const roundedR = Math.floor(r / bucketSize) * bucketSize;
@@ -5395,10 +5557,16 @@ const b8 = {};
     return lookupTable[key];
   };
   const colorLookupTable = {};
+  let colorLookupKey = null;
   b82.Image.generateColorLookupTable = function(palette, bucketSize = 4) {
-    if (Object.keys(colorLookupTable).length !== 0) {
+    const lookupKey = JSON.stringify([palette, bucketSize]);
+    if (colorLookupKey === lookupKey) {
       return colorLookupTable;
     }
+    for (const key of Object.keys(colorLookupTable)) {
+      delete colorLookupTable[key];
+    }
+    colorLookupKey = lookupKey;
     const rgbPalette = palette.map((color) => b82.Utilities.hexToRgb(color));
     for (let r = 0; r < 256; r += bucketSize) {
       for (let g = 0; g < 256; g += bucketSize) {
@@ -5521,12 +5689,13 @@ const b8 = {};
     if (systems.has(name)) b82.Utilities.warn(`ECS: overwriting existing system "${name}"`);
     systems.set(name, { fn, order });
   };
-  b82.ECS.addSystemOnce = function(fn, name, order = 0) {
+  b82.ECS.addSystemOnce = function(name, fn, order = 0) {
+    if (typeof name === "function") [name, fn] = [fn, name];
     b82.Utilities.checkFunction("fn", fn);
     b82.Utilities.checkString("name", name);
     b82.Utilities.checkInt("order", order);
     if (systems.has(name)) return;
-    b82.ECS.addSystem(fn, name, order);
+    b82.ECS.addSystem(name, fn, order);
   };
   b82.ECS.removeSystem = function(name) {
     systems.delete(name);
@@ -5542,6 +5711,7 @@ const b8 = {};
     b82.Utilities.checkInt("id", id);
     b82.Utilities.checkString("name", name);
     b82.Utilities.checkObject("data", data);
+    if ("Loc" === name) b82.ECS.removeComponent(id, name);
     bucket(name).set(id, data);
     if ("Loc" === name) b82.ECS.setLoc(id, data.col, data.row);
   };
@@ -5603,14 +5773,15 @@ const b8 = {};
   b82.ECS.removeComponent = function(id, name) {
     b82.Utilities.checkInt("id", id);
     b82.Utilities.checkString("name", name);
-    components.get(name)?.delete(id);
     if ("Loc" === name) {
       const loc = this.getComponent(id, "Loc");
       if (loc) {
         const cell = grid[loc.row]?.[loc.col];
-        if (cell) cell.splice(cell.indexOf(id), 1);
+        const index = cell ? cell.indexOf(id) : -1;
+        if (index !== -1) cell.splice(index, 1);
       }
     }
+    components.get(name)?.delete(id);
   };
   b82.ECS.removeEntity = function(id) {
     const loc = this.getComponent(id, "Loc");
@@ -5723,6 +5894,8 @@ const b8 = {};
   let pendingAsync = null;
   let running = false;
   let animationFrameId = null;
+  let frameGeneration = 0;
+  let viewportDepth = 0;
   b82.Core.init = function(callback, options = {}) {
     b82.Utilities.checkFunction("callback", callback);
     if (options) {
@@ -5743,10 +5916,12 @@ const b8 = {};
   };
   b82.Core.resetAll = function() {
     for (const ns in b82) {
+      if (ns === "Inventory") continue;
       if (b82[ns] && typeof b82[ns].reset === "function") {
         b82[ns].reset();
       }
     }
+    if (b82.Inventory) b82.Inventory.init();
   };
   b82.Core.reset = function() {
     b82.Core.drawState.fgColor = 7;
@@ -5900,6 +6075,8 @@ const b8 = {};
   };
   b82.Core.doFrame = async function() {
     if (!running) return;
+    const generation = frameGeneration;
+    animationFrameId = null;
     const now = b82.Core.getNow();
     let delta = (now - lastFrameTime) / 1e3;
     lastFrameTime = now;
@@ -5916,6 +6093,7 @@ const b8 = {};
       if (updateHandler) {
         updateHandler(targetDt);
       }
+      if (!_isCurrentFrame(generation)) return;
       if (b82.Input && typeof b82.Input.onEndFrame === "function") {
         b82.Input.onEndFrame();
       }
@@ -5925,21 +6103,82 @@ const b8 = {};
     if (renderHandler) {
       renderHandler();
     }
+    if (!_isCurrentFrame(generation)) return;
     b82.Renderer.render();
-    animationFrameId = window.requestAnimationFrame(b82.Core.doFrame);
+    if (_isCurrentFrame(generation)) {
+      animationFrameId = window.requestAnimationFrame(b82.Core.doFrame);
+    }
   };
+  function _isCurrentFrame(generation) {
+    return running && generation === frameGeneration;
+  }
   b82.Core.stopFrame = function() {
     running = false;
-    if (animationFrameId) {
+    frameGeneration++;
+    if (animationFrameId !== null) {
       window.cancelAnimationFrame(animationFrameId);
       animationFrameId = null;
+    }
+  };
+  b82.Core.withViewport = function(x, y, width, height, draw, offsetX = 0, offsetY = 0) {
+    b82.Utilities.checkNumber("x", x);
+    b82.Utilities.checkNumber("y", y);
+    b82.Utilities.checkNumber("width", width, 0);
+    b82.Utilities.checkNumber("height", height, 0);
+    b82.Utilities.checkNumber("offsetX", offsetX);
+    b82.Utilities.checkNumber("offsetY", offsetY);
+    b82.Utilities.checkFunction("draw", draw);
+    b82.Utilities.assert(
+      Object.prototype.toString.call(draw) !== "[object AsyncFunction]",
+      "Viewport drawing must be synchronous; async callbacks are unsupported."
+    );
+    if (width === 0 || height === 0) return;
+    const ctx = b82.Core.offCtx;
+    const state = { ...b82.Core.drawState };
+    const text = b82.TextRenderer;
+    const fonts = {
+      curFont_: text.curFont_,
+      curTiles_: text.curTiles_,
+      curActors_: text.curActors_,
+      curVfx_: text.curVfx_
+    };
+    const clip = new Path2D();
+    clip.rect(x, y, width, height);
+    ctx.save();
+    viewportDepth++;
+    try {
+      ctx.clip(clip);
+      ctx.translate(offsetX, offsetY);
+      const result = draw();
+      b82.Utilities.assert(
+        !result || typeof result.then !== "function",
+        "Viewport drawing must be synchronous; promise results are unsupported."
+      );
+      return result;
+    } finally {
+      ctx.restore();
+      viewportDepth--;
+      const visible = b82.Core.drawState.cursorVisible;
+      Object.assign(b82.Core.drawState, state);
+      Object.assign(text, fonts);
+      if (visible !== state.cursorVisible) {
+        b82.Core.drawState.cursorVisible = visible;
+        b82.CursorRenderer.setCursorVisible(state.cursorVisible);
+      }
     }
   };
   b82.Core.cls = function(bgColor = void 0) {
     bgColor = bgColor === void 0 ? b82.Core.drawState.bgColor : bgColor;
     b82.Utilities.checkNumber("bgColor", bgColor);
-    b82.Core.offCtx.fillStyle = b82.Core.getColorHex(bgColor);
-    b82.Core.offCtx.fillRect(0, 0, b82.Core.offCanvas.width, b82.Core.offCanvas.height);
+    const ctx = b82.Core.offCtx;
+    ctx.save();
+    try {
+      if (viewportDepth > 0) ctx.resetTransform();
+      ctx.fillStyle = b82.Core.getColorHex(bgColor);
+      ctx.fillRect(0, 0, b82.Core.offCanvas.width, b82.Core.offCanvas.height);
+    } finally {
+      ctx.restore();
+    }
     b82.Core.setCursorLocation(0, 0);
     b82.Renderer.markDirty();
   };
@@ -6034,11 +6273,11 @@ const b8 = {};
     );
   };
   b82.Core.drawRect = function(x, y, width, height, lineWidth = 1) {
-    b82.Utilities.checkInt("x", x);
-    b82.Utilities.checkInt("y", y);
-    b82.Utilities.checkInt("width", width);
-    b82.Utilities.checkInt("height", height);
-    b82.Utilities.checkInt("lineWidth", lineWidth);
+    b82.Utilities.checkNumber("x", x);
+    b82.Utilities.checkNumber("y", y);
+    b82.Utilities.checkNumber("width", width);
+    b82.Utilities.checkNumber("height", height);
+    b82.Utilities.checkNumber("lineWidth", lineWidth);
     x = Math.round(x);
     y = Math.round(y);
     width = Math.round(width);
@@ -6098,6 +6337,7 @@ const b8 = {};
     return offscreenCanvas.toDataURL(mimeType, quality);
   };
   b82.Core.restoreScreen = function(screenData) {
+    b82.Utilities.assert(viewportDepth === 0, "restoreScreen cannot be used inside a viewport.");
     b82.Utilities.checkInstanceOf("screenData", screenData, ImageData);
     b82.Core.offCtx.putImageData(screenData, 0, 0);
   };
@@ -6449,6 +6689,9 @@ const b8 = {};
 })(b8);
 (function(b82) {
   b82.Actors = {};
+  b82.Actors.setFont = function(fontName) {
+    b82.TextRenderer.curActors_ = b82.TextRenderer.getFontByName(fontName);
+  };
   b82.Actors.animations = {
     "idle": {
       frames: [0],
@@ -6511,9 +6754,30 @@ const b8 = {};
       loop: true
     }
   };
-  const drawActor = function(ch, animation, x, y, direction) {
+  b82.Actors.setAnimation = function(name, frames, options = {}) {
+    b82.Utilities.checkString("name", name);
+    b82.Utilities.checkArray("frames", frames);
+    b82.Utilities.assert(frames.length > 0, "Actor animation must contain at least one frame.");
+    b82.Utilities.checkObject("options", options);
+    for (let i = 0; i < frames.length; i++) {
+      b82.Utilities.checkInt(`frames[${i}]`, frames[i]);
+    }
+    const existing = Object.prototype.hasOwnProperty.call(b82.Actors.animations, name) ? b82.Actors.animations[name] : null;
+    const fps = options.fps !== void 0 ? options.fps : existing ? existing.fps || 1 : 4;
+    const loop = options.loop !== void 0 ? options.loop : existing ? existing.loop ?? false : true;
+    b82.Utilities.checkNumber("fps", fps);
+    b82.Utilities.assert(fps > 0, "Actor animation fps must be greater than zero.");
+    b82.Utilities.checkBoolean("loop", loop);
+    Object.defineProperty(b82.Actors.animations, name, {
+      value: { frames: frames.slice(), fps, loop },
+      writable: true,
+      enumerable: true,
+      configurable: true
+    });
+  };
+  const drawActor = function(ch, frame, x, y, direction) {
     const font = b82.TextRenderer.curActors_;
-    const chrIndex = ch * font.getColCount() + Math.abs(b82.Animation.frame(animation));
+    const chrIndex = ch * font.getColCount() + Math.abs(frame);
     b82.TextRenderer.spr(
       chrIndex,
       x,
@@ -6535,7 +6799,7 @@ const b8 = {};
     const direction = frame >= 0 ? 0 : 1;
     drawActor(
       ch,
-      anim,
+      frame,
       (b82.Core.drawState.cursorCol + offsetCol) * b82.CONFIG.CHR_WIDTH,
       (b82.Core.drawState.cursorRow + offsetRow) * b82.CONFIG.CHR_HEIGHT,
       direction || 0
@@ -6554,7 +6818,7 @@ const b8 = {};
     const frame = b82.Animation.frame(anim, startTime);
     const direction = frame >= 0 ? 0 : 1;
     if (!b82.Animation.shouldLoop(anim, startTime)) return false;
-    drawActor(ch, anim, x, y, direction || 0);
+    drawActor(ch, frame, x, y, direction || 0);
     return true;
   };
 })(b8);

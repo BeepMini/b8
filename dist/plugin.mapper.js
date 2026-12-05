@@ -1,3 +1,6 @@
+/*!
+ * b8.mapper.js - An adventure game library for BeepMini. v0.1.0
+ */
 const mapper = {
   // All loaded maps.
   maps: [],
@@ -70,10 +73,10 @@ const mapper = {
   /**
    * Set a delay for key presses to prevent rapid actions.
    *
+   * @param {number} id Entity receiving the ActionCooldown component.
    * @returns {void}
    */
   delayKeyPress: function(id) {
-    console.log(`Key press delay for entity ${id}`);
     b8.ECS.setComponent(id, "ActionCooldown", { time: mapper.CONFIG.keyPressDelay });
   },
   /**
@@ -95,8 +98,8 @@ const mapper = {
   /**
    * Render all entities on the screen with optional offsets.
    *
-   * @param {number} offsetX - Horizontal offset for rendering.
-   * @param {number} offsetY - Vertical offset for rendering.
+   * @param {number} [offsetX=0] - Horizontal offset for rendering.
+   * @param {number} [offsetY=0] - Vertical offset for rendering.
    * @returns {void}
    */
   render: function(offsetX = 0, offsetY = 0) {
@@ -110,6 +113,7 @@ const mapper = {
     if (list.length === 0) return;
     list.sort((a, b) => (a.spr.depth ?? 0) - (b.spr.depth ?? 0));
     for (const { spr, loc, anim } of list) {
+      if (spr.visible === false) continue;
       const pos = mapper.camera.getTilePosition(loc.col, loc.row);
       const nudgeCol = spr.nudgeCol || 0;
       const nudgeRow = spr.nudgeRow || 0;
@@ -272,7 +276,7 @@ const mapper = {
    * @param {number} newRow - The target y-coordinate (row) the player is moving to.
    * @param {number} dx - The change in x (column) direction.
    * @param {number} dy - The change in y (row) direction.
-   * @return {boolean} True if the movement is blocked by a collision, false otherwise.
+   * @returns {boolean} True if the movement is blocked by a collision, false otherwise.
    */
   doCollision: function(x, y, newCol, newRow, dx, dy) {
     if (mapper.systems.tryPushing(x, y, dx, dy)) return true;
@@ -304,9 +308,9 @@ const mapper = {
       if (ac.time > 0) return false;
     }
     const action = mapper.promptAhead(playerId, propertyName);
-    if (action && mapper.actions[action]) {
-      mapper.actions[action](playerId);
-    }
+    if (!action || !mapper.actions[action]) return false;
+    const wasSuccessful = mapper.actions[action](playerId) !== false;
+    if (!wasSuccessful) return false;
     mapper.delayKeyPress(playerId);
     return true;
   },
@@ -318,18 +322,19 @@ const mapper = {
    * @returns {void}
    */
   doAttack: (playerId, propertyName) => {
-    if (!mapper.doAction(playerId, propertyName)) return;
+    if (!mapper.doAction(playerId, propertyName)) return false;
     const ahead = mapper.ahead(playerId);
     mapper.types.vfx.spawn(
       ahead.x,
       ahead.y,
       { id: "swipe", fg: 15, bg: 0, type: "vfx-outline" }
     );
+    return true;
   },
   /**
    * Update the move delay to control player movement speed.
    *
-   * @param {number} amount - The amount of delay to set (in seconds).
+   * @param {number} [amount=mapper.CONFIG.moveDelay] - The amount of delay to set (in seconds).
    * @returns {void}
    */
   updateMoveDelay: function(amount = mapper.CONFIG.moveDelay) {
@@ -380,7 +385,7 @@ const mapper = {
    * @param {number} col - The column coordinate of the object to change.
    * @param {number} row - The row coordinate of the object to change.
    * @param {string} type - The current type of the object to change.
-   * @param {Object} properties - An object containing the properties to update.
+   * @param {Object} [properties={}] - An object containing the properties to update.
    * @returns {void}
    */
   changeObjectPropertiesAt: function(col, row, type, properties = {}) {
@@ -414,7 +419,7 @@ const mapper = {
    * Give rewards to the player.
    *
    * @param {number} playerId - The entity ID of the player.
-   * @param {Array} rewards - An array of reward objects to give to the player.
+   * @param {Array} [rewards=[]] - An array of reward objects to give to the player.
    * @returns {void}
    */
   giveRewards: function(playerId, rewards = []) {
@@ -433,7 +438,8 @@ const mapper = {
    *
    * @param {number} entityId - The entity ID to invoke the handler for.
    * @param {string} handlerName - The name of the handler function to invoke.
-   * @returns {boolean} The result of the handler function, or false if not found.
+   * @param {...*} args Arguments forwarded to the type handler.
+   * @returns {*} The handler result, or false if no handler is registered.
    */
   doHandler: function(entityId, handlerName, ...args) {
     const type = b8.ECS.getComponent(entityId, "Type");
@@ -452,13 +458,14 @@ const mapper = {
     const flammable = b8.ECS.getComponent(entityId, "Flammable");
     if (!flammable) return false;
     flammable.temperature = (flammable.temperature || 0) + amount;
+    flammable.heatedThisTurn = true;
     return true;
   },
   /**
    * Ignite a living entity by attaching a fire-small effect to it.
    *
    * @param {number} entityId - The entity to ignite.
-   * @param {number} duration - How long the burn should last in seconds.
+   * @param {number} [duration=3] - How long the burn should last in turns.
    * @returns {boolean} True if a fire effect was attached, false otherwise.
    */
   igniteLivingEntity: function(entityId, duration = 3) {
@@ -481,7 +488,7 @@ const mapper = {
    * Apply a single fire interaction to an entity.
    *
    * @param {number} entityId - The entity being affected by fire.
-   * @param {Object} options - Fire interaction options.
+   * @param {Object} [options={}] - Fire interaction options.
    * @param {number} [options.heatAmount=0] - Heat to add to Flammable entities.
    * @param {boolean} [options.igniteLiving=false] - Whether living entities should catch fire.
    * @param {number} [options.burnDuration=3] - Duration for attached fire-small effects.
@@ -519,21 +526,30 @@ const mapper = {
    * Finalize what happens when a flammable entity ignites.
    *
    * @param {number} entityId - The flammable entity that reached ignition temperature.
-   * @param {number|null} sourceId - The entity that caused the ignition.
+   * @param {number|null} [sourceId=null] - The entity that caused the ignition.
    * @returns {boolean} True if the entity was removed, false if it stayed alive.
    */
   handleFlammableIgnition: function(entityId, sourceId = null) {
-    const shouldRemoveEntity = mapper.doHandler(
+    const type = b8.ECS.getComponent(entityId, "Type");
+    const handler = type && mapper.types[type.name];
+    const hasBurnHandler = !!handler?.burnHandler;
+    const handlerResult = mapper.doHandler(
       entityId,
       "burnHandler",
       { sourceId, ignition: true }
-    ) !== false;
+    );
+    const shouldRemoveEntity = !hasBurnHandler || handlerResult !== false;
     if (!shouldRemoveEntity) return false;
     const location = b8.ECS.getComponent(entityId, "Loc");
     if (location) {
       mapper.types.fire.spawn(
         location.col,
-        location.row
+        location.row,
+        {
+          // Ignited crates and similar props should visually swap to
+          // fire immediately so there is no empty-tile flicker.
+          startDelayMs: 0
+        }
       );
     }
     b8.ECS.removeEntity(entityId);
@@ -552,26 +568,55 @@ const mapper = {
   }
 };
 mapper.CONFIG = {
-  // Time in seconds for player movement delay.
+  // Time in seconds between repeated player movement steps while holding a
+  // direction. This remains frame-time based so movement still feels smooth.
   moveDelay: 0.2,
+  // General action delay in seconds. This is kept for compatibility with
+  // older mapper behavior and action flows that still read this value.
   actionDelay: 0.5,
-  // Time in seconds for player to not take damage after being hit.
+  // Time in seconds an entity with Health stays invulnerable after taking
+  // damage. This still uses frame time rather than turn time.
   healthCooldown: 1.2,
-  // Key press delay.
+  // Time in seconds before the same action button can be used again. This
+  // helps stop held buttons from firing interaction logic every frame.
   keyPressDelay: 0.25,
-  // Time in seconds between AI updates.
+  // Time in seconds between enemy AI decisions, such as choosing a patrol,
+  // chase, or attack intent.
   aiUpdateDelay: 0.5,
+  // Time in seconds between automatic path follower tile steps.
+  pathFollowerStepDelay: 0.4,
+  // Time in seconds for a manually lit bomb fuse before it explodes.
+  bombFuseSeconds: 5,
+  // Time in seconds a regular fire survives before burning out. This keeps the
+  // recently increased fire lifetime while allowing it to expire in real time.
+  fireLifetimeSeconds: 10,
+  // Heat gained per second by an entity next to a fire. With the default
+  // threshold and cooling values, a crate ignites after roughly 1.7 seconds.
+  fireHeatPerSecond: 70,
+  // Heat lost per second by a flammable entity that is not being heated.
+  flammableCoolingPerSecond: 10,
+  // Temperature at which a flammable entity ignites and runs its burn logic.
+  flammableIgniteThreshold: 100,
+  // Time in seconds a fire-small effect stays attached to a burning entity.
+  fireSmallDurationSeconds: 3,
+  // Damage dealt per second by a fire-small effect.
+  fireSmallDamagePerSecond: 0.75,
   /**
-   * Offset to apply when drawing the map and actors.
-   * This is to account for any borders or UI elements.
+   * Horizontal tile offset applied when drawing the map and entities.
+   * Use this to leave room for borders or UI framing.
    */
   mapOffsetX: 1,
+  /**
+   * Vertical tile offset applied when drawing the map and entities.
+   * Use this to leave room for borders or UI framing.
+   */
   mapOffsetY: 1,
-  // UI graphics.
+  // Encoded tilemap data for the in-game HUD panel drawn beneath the map.
   gameUI: `hpgYhRhhCAAAoIUYYQgAAKCFGGEIAACghRhhCAAAoIUYYQgAAKCFGGEIAACghRhhCAAAoIUYYQgAAKCFGGEIAACghRhhCAAAoIUYYQgAAKCFGGEIAACghRhhCAAAoIUYYQgAAKCFGGEIAACghRhhCAAAoIUYYQgAAKCFGGEIAACghRhhCAAAoIUYYQgAAKCFGJUHAACghRiVBwAAoIUYlQcAAKCFGJUKAACgmBiFGBwHBgCghRgZBwYAoIUYGQcGAKCFGBkHBgCghRgZBwYAoIUYGQcGAKCFDAYHAKCFGBkHBgCghRgZBwYAoIUYGQcGAKCFGBkHBgCghRgZBwYAoIUYGQcGAKCFGBkHBgCghRgZBwYAoIUYGQcGAKCFGBkHBgCghRgZBwYAoIUYGQcGAKCFGB0HBgCghRgZBwgAoIUYIAgHAKCFGCsHBgCghRkBXAoAAKCYGIUYKwYHAKCFEgAHAKCFAAgAAKCFAAgAAKCFAAgAAKCFAwEAAKCFAAgAAKCFAA8AAKCFEwAHAKCFAQcGAKCFGQG0CgcAoIUBBwYAoIUBBwYAoIUBBwYAoIUZAbUKBwCghQEHBgCghQEHBgCghQEHBgCghQEHBgCghREGBwCghQAAAACghRMABwCghRgrBwYAoIUZAV4KAACgmBiFGCsGBwCghQEABwCghRkBnwgAAKCFGQGfCAAAoIUZAZ8IAACghRkBnwgAAKCFGQGfCAAAoIUZAZ8IAACghQEABwCghRg9AAEAoIUYPQABAKCFGD0AAQCghRg9AAEAoIUYPQABAKCFGD0AAQCghRg9AAEAoIUYPQABAKCFGD4AAQCghQEHBgCghRgrBwYAoIUAAAAAoIUAAAAAoIUYKwcGAKCFGQFdCgAAoJgYhRgrBgcAoIUBAAcAoIUBAAEAoIUADgAAoIUADwAAoIUADwAAoIUADwAAoIUADwAAoIUAAQAAoIUABQEAoIUBAQcAoIUBAQcAoIUBAQcAoIUBAQcAoIUBAQcAoIUBAQcAoIUBAQcAoIUYUAABAKCFAAYHAKCFGCsHBgCghQAAAACghRglAAcAoIUYKwcGAKCFGQFeCgAAoJgYhRguBwYAoIUBAAEAoIUAAQAAoIUAAQAAoIUAAQAAoIUAAQAAoIURAQAAoIURAQAAoIUBAAEAoIUYYQABAKCFGGEAAQCghRhhAAEAoIUYYQABAKCFGGEAAQCghRhhAAEAoIURBgEAoIURBgEAoIUYYgABAKCFEQYHAKCFGC8HBgCghRgZBgcAoIUYGQYHAKCFGDEHBgCghRkBXQoAAKA=`
 };
 mapper.actions.attack = (playerId) => {
   const ids = mapper.entitiesAhead(playerId);
+  let didAttack = false;
   for (const targetId of ids) {
     if (targetId === playerId) continue;
     if (!b8.ECS.hasComponent(targetId, "AttackTarget")) continue;
@@ -580,19 +625,25 @@ mapper.actions.attack = (playerId) => {
     const playerAttack = b8.ECS.getComponent(playerId, "Attack") || { value: 1 };
     targetHealth.cooldownTimer = targetHealth.cooldown || mapper.CONFIG.healthCooldown;
     targetHealth.value -= playerAttack.value;
+    didAttack = true;
   }
+  return didAttack;
 };
 mapper.actions.ignite = function(playerId) {
   const ids = mapper.entitiesAhead(playerId);
+  let didIgnite = false;
   for (const targetId of ids) {
     if (targetId === playerId) continue;
     const bomb = b8.ECS.getComponent(targetId, "Bomb");
     if (!bomb) continue;
-    bomb.fuseTime = 5;
+    if (bomb.fuseTime !== false) continue;
+    bomb.fuseTime = mapper.CONFIG.bombFuseSeconds;
+    didIgnite = true;
   }
   ;
+  return didIgnite;
 };
-mapper.actions.open = async function(playerId) {
+mapper.actions.open = function(playerId) {
   const entities = mapper.entitiesAhead(playerId);
   for (const id of entities) {
     const obj = b8.ECS.getComponent(id, "Openable");
@@ -611,7 +662,7 @@ mapper.actions.open = async function(playerId) {
         sprite.bg ?? 5
       );
       const message = mapper.helpers.processChatText(obj.message || "");
-      await b8.Async.dialogTypewriter(message, ["OK"], 20);
+      b8.Async.dialogTypewriter(message, ["OK"], 20);
     }
     const rewards = b8.ECS.getComponent(id, "Reward");
     mapper.giveRewards(playerId, rewards?.items || []);
@@ -623,15 +674,16 @@ mapper.actions.open = async function(playerId) {
       b8.ECS.addComponent(id, "Action", { ButtonA: "read", ButtonB: "read" });
     }
     mapper.delayKeyPress(id);
-    return;
+    return true;
   }
+  return false;
 };
 mapper.actions.pull = function(playerId) {
   const loc = b8.ECS.getComponent(playerId, "Loc");
   const dir = b8.ECS.getComponent(playerId, "Direction");
-  mapper.systems.tryPulling(loc.col, loc.row, dir.dx, dir.dy, playerId);
+  return mapper.systems.tryPulling(loc.col, loc.row, dir.dx, dir.dy, playerId);
 };
-mapper.actions.read = async function(playerId) {
+mapper.actions.read = function(playerId) {
   const entities = mapper.entitiesAhead(playerId);
   for (const id of entities) {
     const obj = b8.ECS.getComponent(id, "Message");
@@ -642,19 +694,23 @@ mapper.actions.read = async function(playerId) {
       sprite.bg ?? 5
     );
     const message = mapper.helpers.processChatText(obj.message || "");
-    await b8.Async.dialogTypewriter(message, ["OK"], 20);
+    b8.Async.dialogTypewriter(message, ["OK"], 20);
     mapper.delayKeyPress(id);
-    return;
+    return true;
   }
+  return false;
 };
 mapper.actions.trigger = function(playerId) {
   const ids = mapper.entitiesAhead(playerId);
+  let didTrigger = false;
   for (const targetId of ids) {
     const type = b8.ECS.getComponent(targetId, "Type");
     if (mapper.types[type.name]?.triggerHandler) {
       mapper.types[type.name].triggerHandler(playerId, targetId);
+      didTrigger = true;
     }
   }
+  return didTrigger;
 };
 mapper.ai = {
   MODE: {
@@ -696,8 +752,8 @@ mapper.ai = {
   /**
    * Is the 'from' location facing the to location based on direction?
    *
-   * @param {Object} from - The id of the entity in the from location.
-   * @param {Object} to - The id of the entity in the to location.
+   * @param {number} from - Entity ID at the starting location.
+   * @param {number} to - Entity ID at the target location.
    * @returns {boolean} True if 'to' is in front of 'from', false otherwise.
    */
   isFacing: (from, to) => {
@@ -709,6 +765,14 @@ mapper.ai = {
     const d = mapper.ai.dirTo(fromLoc, toLoc);
     return fromDir.dx === d.dx && fromDir.dy === d.dy;
   },
+  /**
+   * Set the source entity direction toward a target.
+   *
+   * @param {number} from Source entity ID.
+   * @param {Object} to Target tile location.
+   * @returns {void}
+   * @todo Resolve the source Loc component before passing it to dirTo.
+   */
   face: (from, to) => {
     const direction = mapper.ai.dirTo(from, to);
     b8.ECS.setComponent(
@@ -748,11 +812,12 @@ mapper.ai = {
    *
    * @see https://en.wikipedia.org/wiki/Bresenham%27s_line_algorithm
    *
-   * @param { Object } from - The starting location with col and row properties.
-   * @param { Object } to - The target location with col and row properties.
-   * @param { number } range - The maximum range for line of sight.
-   * @param { Function } solidsFn - A function that takes( col, row ) and returns true if the tile is solid.
-   * @returns { boolean } True if there is line of sight, false otherwise.
+   * @param {number} fromId - Starting entity ID.
+   * @param {number} toId - Target entity ID.
+   * @param {number} [range=5] - Maximum visibility distance in tiles.
+   * @param {Function} [solidsFn=mapper.collision.isFree] - Walkability predicate; currently bypassed.
+   * @returns {boolean} Whether the target is within range.
+   * @note The current implementation bypasses obstacle checks after the range test.
    */
   hasLineOfSight: (fromId, toId, range = 5, solidsFn = mapper.collision.isFree) => {
     const from = b8.ECS.getComponent(fromId, "Loc");
@@ -807,12 +872,11 @@ mapper.ai = {
     return true;
   },
   /**
-   * Perform A* pathfinding from start to goal and set the PathIntent component.
+   * Return an A* path between tile locations without modifying an entity.
    *
-   * @param {number} id - The entity ID of the character to move.
    * @param {Object} start - The starting location with col and row properties.
    * @param {Object} goal - The target location with col and row properties.
-   * @returns {void}
+   * @returns {Array<{col:number,row:number}>|null} Steps after the start, or null when no path exists.
    */
   doAstar: (start, goal) => {
     return b8.AStar.pathfind(
@@ -903,6 +967,12 @@ mapper.ai = {
     }
     return { onPath: false, index: -1 };
   },
+  /**
+   * Choose the next AI mode from fire, combat, visibility, and patrol state.
+   *
+   * @param {number} id Entity ID with an AI component.
+   * @returns {string} A value from mapper.ai.MODE.
+   */
   think: (id) => {
     const ai = b8.ECS.getComponent(id, "AI");
     if (b8.ECS.hasComponent(id, "OnFire")) {
@@ -920,7 +990,19 @@ mapper.ai = {
     }
     return mapper.ai.MODE.WANDER;
   },
+  /**
+   * Convert tile location names into x/y coordinate names.
+   *
+   * @param {Object} loc Tile location with col and row properties.
+   * @returns {{x:number,y:number}}
+   */
   toXY: (loc) => ({ x: loc.col, y: loc.row }),
+  /**
+   * Convert x/y coordinate names into tile location names.
+   *
+   * @param {Object} xy Coordinates with x and y properties.
+   * @returns {{col:number,row:number}}
+   */
   toLoc: (xy) => ({ col: xy.x, row: xy.y })
 };
 mapper.camera = {
@@ -985,7 +1067,12 @@ mapper.collision = {
    * @returns {boolean}
    */
   isSafe: (col, row) => {
-    return !b8.ECS.entitiesAt(col, row).some((id) => b8.ECS.hasComponent(id, "Fire"));
+    return !b8.ECS.entitiesAt(col, row).some(
+      (id) => {
+        const fire = b8.ECS.getComponent(id, "Fire");
+        return fire?.active !== false;
+      }
+    );
   },
   /**
    * Check if (col,row) is free (walkable and no solid object).
@@ -1051,6 +1138,121 @@ mapper.helpers = {
       }
     }
     return objects;
+  },
+  /**
+   * Find all active entity IDs in the current map that expose a matching
+   * trigger target name.
+   *
+   * Different entity types can store their name in different components. This
+   * helper gives switches one place to look up a target without needing to know
+   * how each target type stores its identity.
+   *
+   * @param {string} targetName The named target to search for.
+   * @returns {number[]} Matching active entity IDs.
+   */
+  findNamedEntitiesInCurrentMap: (targetName) => {
+    if (!targetName) {
+      return [];
+    }
+    const matches = [];
+    for (const entityId of b8.ECS.getAllEntities()) {
+      const portal = b8.ECS.getComponent(entityId, "Portal");
+      if (portal?.name === targetName) {
+        matches.push(entityId);
+        continue;
+      }
+      const triggerTarget = b8.ECS.getComponent(entityId, "TriggerTarget");
+      if (triggerTarget?.name === targetName) {
+        matches.push(entityId);
+      }
+    }
+    return matches;
+  },
+  /**
+   * Apply a switch action to a named target entity.
+   *
+   * Hold switches pass `isActive` so targets can react to both press and
+   * release. Toggle switches only call this on the trigger edge.
+   *
+   * @param {number} targetId The entity to affect.
+   * @param {string} action The requested switch action.
+   * @param {boolean} isActive Whether the switch is currently active.
+   * @returns {void}
+   */
+  applySwitchActionToEntity: (targetId, action, isActive = true) => {
+    const type = b8.ECS.getComponent(targetId, "Type");
+    if (!type) return;
+    switch (action) {
+      case "open":
+        if (type.name === "door") {
+          if (isActive) {
+            mapper.types.door.openDoor(targetId);
+          } else {
+            mapper.types.door.closeDoor(targetId);
+          }
+        }
+        break;
+      case "toggle":
+        if (type.name === "door") {
+          if (b8.ECS.hasComponent(targetId, "Solid")) {
+            mapper.types.door.openDoor(targetId);
+          } else {
+            mapper.types.door.closeDoor(targetId);
+          }
+        }
+        if (type.name === "fire") {
+          const fire = b8.ECS.getComponent(targetId, "Fire");
+          mapper.helpers.setFireActive(targetId, fire?.active === false);
+        }
+        break;
+      case "ignite":
+        if (type.name === "fire") {
+          mapper.helpers.setFireActive(targetId, isActive);
+        }
+        break;
+      case "extinguish":
+        if (type.name === "fire") {
+          mapper.helpers.setFireActive(targetId, !isActive);
+        }
+        break;
+    }
+  },
+  /**
+   * Turn a fire on or off while preserving its entity and target name.
+   *
+   * @param {number} fireId The fire entity to update.
+   * @param {boolean} isActive Whether the fire should burn.
+   * @returns {void}
+   */
+  setFireActive: (fireId, isActive) => {
+    const fire = b8.ECS.getComponent(fireId, "Fire");
+    const sprite = b8.ECS.getComponent(fireId, "Sprite");
+    if (!fire || !sprite) return;
+    if (fire.active === void 0) fire.active = true;
+    if (fire.initialDuration === void 0) fire.initialDuration = fire.duration;
+    if (fire.active === isActive) return;
+    fire.active = isActive;
+    sprite.visible = isActive;
+    if (isActive) {
+      fire.duration = fire.initialDuration;
+      sprite.startTime = b8.Core.getNow();
+    }
+  },
+  /**
+   * Apply a switch action to every active entity with the requested name.
+   *
+   * @param {string} targetName The named target to affect.
+   * @param {string} action The requested switch action.
+   * @param {boolean} isActive Whether the switch is currently active.
+   * @returns {void}
+   */
+  applySwitchActionByName: (targetName, action, isActive = true) => {
+    const ids = mapper.helpers.findNamedEntitiesInCurrentMap(targetName);
+    ids.forEach(
+      (targetId) => {
+        mapper.helpers.applySwitchActionToEntity(targetId, action, isActive);
+      }
+    );
   }
 };
 mapper.load = function(mapData) {
@@ -1107,6 +1309,7 @@ mapper.load = function(mapData) {
   b8.ECS.addSystem("action-cooldown", mapper.systems.actionCooldown);
   b8.ECS.addSystem("characterAnimation", mapper.systems.characterAnimation);
   b8.ECS.addSystem("pathFollower", mapper.systems.pathFollower);
+  b8.ECS.addSystem("pressurePlate", mapper.systems.pressurePlate);
   b8.ECS.addSystem("sprite", mapper.systems.sprite);
   b8.ECS.addSystem("pickup", mapper.systems.pickup);
   b8.ECS.addSystem("vfx", mapper.systems.vfx);
@@ -1261,7 +1464,6 @@ mapper.pathFollower = {
     mapper.pathFollower.VEC_TO_DIR = Object.fromEntries(
       Object.entries(mapper.pathFollower.DIRS).map(([dir, v]) => [`${v.dx},${v.dy}`, dir])
     );
-    console.log(mapper.pathFollower.VEC_TO_DIR);
   },
   /**
    * Advance the path index based on the current mode.
@@ -1334,12 +1536,12 @@ mapper.sceneGame = {
       keyPressed = true;
     }
     if (b8.key("ButtonA")) {
-      mapper.doAttack(mapper.player, "ButtonA");
       keyPressed = true;
+      mapper.doAttack(mapper.player, "ButtonA");
     }
     if (b8.key("ButtonB")) {
-      mapper.doAction(mapper.player, "ButtonB");
       keyPressed = true;
+      mapper.doAction(mapper.player, "ButtonB");
     }
     if (keyPressed) mapper.updateMoveDelay();
     if (dx !== 0 || dy !== 0) {
@@ -1416,9 +1618,9 @@ mapper.sceneGameOver = {
     mapper.sceneGameOver.main();
   },
   /**
-   * Draw the main menu.
+   * Display the game-over menu and await a continue or main-menu choice.
    *
-   * @returns {void}
+   * @returns {Promise<void>} Resolves after handling the menu choice.
    */
   main: async () => {
     b8.cls(6);
@@ -1461,9 +1663,9 @@ mapper.sceneMenu = {
     mapper.sceneMenu.main();
   },
   /**
-   * Draw the main menu.
+   * Display the menu, await a choice, and transition to the selected scene.
    *
-   * @returns {void}
+   * @returns {Promise<void>} Resolves after handling the menu choice.
    */
   main: async () => {
     b8.locate(0, 0);
@@ -1525,6 +1727,7 @@ mapper.systems.ai = function(dt) {
   for (const id of ids) {
     const mode = mapper.ai.think(id);
     const ai = b8.ECS.getComponent(id, "AI");
+    if (!ai) continue;
     if (mode !== ai.mode) {
       ai.mode = mode;
       b8.ECS.setComponent(id, "AI", ai);
@@ -1571,7 +1774,6 @@ mapper.systems.ai = function(dt) {
       }
     }
     if (mapper.ai.MODE.ATTACK === mode) {
-      console.log(`Think ATTACK mode (${id})`);
       mapper.doAttack(id, "ButtonA");
     }
     if (mapper.ai.MODE.FLEE === mode) {
@@ -1582,10 +1784,8 @@ mapper.systems.ai = function(dt) {
       }
     }
     if (mapper.ai.MODE.LOOT === mode) {
-      console.log(`Think LOOT mode (${id})`);
     }
     if (mapper.ai.MODE.IDLE === mode) {
-      console.log(`Think IDLE mode (${id})`);
     }
   }
 };
@@ -1616,7 +1816,6 @@ mapper.systems.bomb = async function(dt) {
       b8.Sfx.play("weapon/explode/013");
     }
   }
-  ;
 };
 mapper.systems.characterAnimation = function(dt) {
   const anims = b8.ECS.query("CharacterAnimation");
@@ -1644,8 +1843,7 @@ mapper.systems.characterAnimation = function(dt) {
     }
   }
 };
-mapper.systems.fireSmall = async function(dt) {
-  const damagePerSecond = mapper.types.fireSmall.damagePerSecond;
+mapper.systems.fireSmall = function(dt) {
   const smallFires = b8.ECS.query("FireSmall");
   for (const entityId of smallFires) {
     const smallFire = b8.ECS.getComponent(entityId, "FireSmall");
@@ -1662,7 +1860,7 @@ mapper.systems.fireSmall = async function(dt) {
       loc.row = parentLoc.row;
     }
     if (parentHealth) {
-      parentHealth.value -= damagePerSecond * dt;
+      parentHealth.value -= mapper.CONFIG.fireSmallDamagePerSecond * dt;
       if (parentHealth.value < 0) smallFire.duration = 0;
     }
     smallFire.duration -= dt;
@@ -1676,12 +1874,13 @@ mapper.systems.fireSmall = async function(dt) {
     }
   }
 };
-mapper.systems.fire = async function(dt) {
+mapper.systems.fire = function(dt) {
   const fires = b8.ECS.query("Fire", "Loc");
   for (const fireId of fires) {
     const fire = b8.ECS.getComponent(fireId, "Fire");
     const loc = b8.ECS.getComponent(fireId, "Loc");
     if (!fire || !loc) continue;
+    if (fire.active === false) continue;
     if (fire.duration !== Infinity) {
       fire.duration -= dt;
       if (fire.duration <= 0) {
@@ -1713,22 +1912,25 @@ mapper.systems.fire = async function(dt) {
         entityId,
         {
           sourceId: fireId,
-          heatAmount: 70 * dt
+          heatAmount: mapper.CONFIG.fireHeatPerSecond * dt
         }
       );
     }
   }
 };
-mapper.systems.flammable = async function(dt) {
+mapper.systems.flammable = function(dt) {
   const flammables = b8.ECS.query("Flammable");
   for (const entityId of flammables) {
     const flammable = b8.ECS.getComponent(entityId, "Flammable");
     if (!flammable) continue;
-    if (flammable.temperature >= 100) {
+    if (flammable.temperature >= mapper.CONFIG.flammableIgniteThreshold) {
       mapper.handleFlammableIgnition(entityId);
       continue;
     }
-    flammable.temperature = Math.max(0, (flammable.temperature || 0) - 10 * dt);
+    flammable.temperature = Math.max(
+      0,
+      (flammable.temperature || 0) - mapper.CONFIG.flammableCoolingPerSecond * dt
+    );
   }
 };
 mapper.systems.health = async function(dt) {
@@ -1736,7 +1938,7 @@ mapper.systems.health = async function(dt) {
   for (const entityId of entities) {
     const health = b8.ECS.getComponent(entityId, "Health");
     if (!health) continue;
-    health.cooldownTimer = Math.max(0, health.cooldownTimer - dt);
+    health.cooldownTimer = Math.max(0, (health.cooldownTimer || 0) - dt);
     if (health.value > 0) continue;
     const loc = b8.ECS.getComponent(entityId, "Loc");
     if (loc) {
@@ -1756,7 +1958,7 @@ mapper.systems.health = async function(dt) {
     b8.Scene.set("gameover");
   }
 };
-mapper.systems.pathFollower = async function(dt) {
+mapper.systems.pathFollower = function(dt) {
   const ids = b8.ECS.query("Loc", "PathFollower");
   for (const id of ids) {
     const pf = b8.ECS.getComponent(id, "PathFollower");
@@ -1764,7 +1966,7 @@ mapper.systems.pathFollower = async function(dt) {
     if (!pf || !pf.steps.length) continue;
     pf.timer -= dt;
     if (pf.timer > 0) continue;
-    pf.timer = mapper.CONFIG.moveDelay * 2;
+    pf.timer = mapper.CONFIG.pathFollowerStepDelay;
     const step = pf.steps[pf.index];
     const isPauseStep = Loc.col === step.col && Loc.row === step.row;
     let canMove = isPauseStep;
@@ -1811,7 +2013,7 @@ mapper.systems.pickup = function() {
     }
   );
 };
-mapper.systems.tryPortal = async function(col, row) {
+mapper.systems.tryPortal = function(col, row) {
   const id = b8.ECS.entitiesAt(col, row);
   if (!id) return false;
   for (const entityId of id) {
@@ -1820,7 +2022,7 @@ mapper.systems.tryPortal = async function(col, row) {
   }
   return false;
 };
-mapper.systems.handlePortal = async function(portal) {
+mapper.systems.handlePortal = function(portal) {
   if (!portal) return false;
   if ("" === portal.target) return false;
   const doorways = mapper.helpers.getObjectsByType("door");
@@ -1830,12 +2032,44 @@ mapper.systems.handlePortal = async function(portal) {
     }
   );
   if (targetDoorway) {
-    await b8.Async.wait(0.1);
     mapper.setCurrentMap(targetDoorway.mapId);
     mapper.lastPosition = { col: targetDoorway.x, row: targetDoorway.y, map: targetDoorway.mapId };
     b8.ECS.setLoc(mapper.player, targetDoorway.x, targetDoorway.y);
+    return true;
   }
   return false;
+};
+mapper.systems.pressurePlate = function() {
+  const matchesRequirement = (entityId, requires) => {
+    const type = b8.ECS.getComponent(entityId, "Type");
+    if (!type) return false;
+    if (requires === "Pushable Only") {
+      return b8.ECS.hasComponent(entityId, "Pushable");
+    }
+    return type.name === "player" || b8.ECS.hasComponent(entityId, "Pushable");
+  };
+  for (const id of b8.ECS.query("PressurePlate", "TriggerTarget", "Loc", "Sprite")) {
+    const loc = b8.ECS.getComponent(id, "Loc");
+    const sprite = b8.ECS.getComponent(id, "Sprite");
+    const plate = b8.ECS.getComponent(id, "PressurePlate");
+    const trigger = b8.ECS.getComponent(id, "TriggerTarget");
+    const occupied = b8.ECS.entitiesAt(loc.col, loc.row).some(
+      (entityId) => {
+        if (entityId === id) return false;
+        return matchesRequirement(entityId, plate.requires);
+      }
+    );
+    if (occupied === trigger.active) {
+      continue;
+    }
+    trigger.active = occupied;
+    sprite.fg = occupied ? 14 : 10;
+    mapper.helpers.applySwitchActionByName(
+      trigger.target,
+      trigger.action,
+      occupied
+    );
+  }
 };
 mapper.systems.tryPushing = (col, row, dx, dy) => {
   const hitX = col + dx;
@@ -1896,23 +2130,70 @@ mapper.systems.vfx = async function(dt) {
   }
 };
 mapper.types.skeleton = {
+  /**
+   * Create an empty entity as a template for a new Mapper type.
+   *
+   * @param {number} col Tile column.
+   * @param {number} row Tile row.
+   * @param {Object} [props={}] Unused; accepted for the shared spawn interface.
+   * @returns {number} The new entity ID.
+   */
   spawn: function(col, row, props = {}) {
     return b8.ECS.create(
       {}
     );
   },
+  /**
+   * Template pickup hook for rewards.
+   *
+   * @param {number} playerId Player entity ID.
+   * @param {Object} pickup Pickup component.
+   * @returns {void}
+   */
   pickupHandler: function(playerId, pickup) {
   },
+  /**
+   * Template hook for a triggered interaction.
+   *
+   * @param {number} playerId Player entity ID.
+   * @param {number} id Triggered entity ID.
+   * @returns {void}
+   */
   triggerHandler: function(playerId, id) {
   },
+  /**
+   * Template collision hook; supply movement handling for the new type.
+   *
+   * @param {number} id Door entity ID.
+   * @param {number} newCol Destination tile column.
+   * @param {number} newRow Destination tile row.
+   * @param {number} dx Horizontal movement direction.
+   * @param {number} dy Vertical movement direction.
+   * @returns {void} No default collision behavior.
+   */
   onCharacterCollision: function(id, newCol, newRow, dx, dy) {
   },
+  /**
+   * Template hook for an entity affected by fire.
+   *
+   * @param {number} id Burning entity ID.
+   * @param {Object} fire Fire component supplied by the flammable system.
+   * @returns {void}
+   */
   burnHandler: function(id, fire) {
   }
 };
 mapper.types.bomb = {
   color: 8,
   flickerColor: 15,
+  /**
+   * Spawn a solid, pushable bomb with an unlit fuse and configurable radius.
+   *
+   * @param {number} col Tile column.
+   * @param {number} row Tile row.
+   * @param {Object} [props={}] Type-specific settings read from the map object.
+   * @returns {number} The new entity ID.
+   */
   spawn: function(col, row, props = {}) {
     return b8.ECS.create(
       {
@@ -1931,6 +2212,7 @@ mapper.types.bomb = {
           ButtonA: "ignite"
         },
         Bomb: {
+          // false means unlit; a number stores seconds remaining.
           fuseTime: false,
           radius: parseInt(props.radius) || 1,
           damage: 2
@@ -1956,6 +2238,12 @@ mapper.types.bomb = {
       }
     }
   },
+  /**
+   * Start a short fuse when an unlit bomb catches fire.
+   *
+   * @param {number} id Bomb entity ID.
+   * @returns {void}
+   */
   burnHandler: function(id) {
     const bomb = b8.ECS.getComponent(id, "Bomb");
     if (bomb.fuseTime !== false) return;
@@ -1963,6 +2251,14 @@ mapper.types.bomb = {
   }
 };
 mapper.types.chestOpen = {
+  /**
+   * Spawn an opened chest, optionally retaining a readable message.
+   *
+   * @param {number} col Tile column.
+   * @param {number} row Tile row.
+   * @param {Object} [props={}] Type-specific settings read from the map object.
+   * @returns {number} The new entity ID.
+   */
   spawn: function(col, row, props = {}) {
     const entitySettings = {
       Type: { name: "chest" },
@@ -2010,6 +2306,14 @@ mapper.types.chest = {
     // 4: "You found a bomb!",
     // 5: "You found 5 bombs!",
   },
+  /**
+   * Spawn a closed chest with rewards and opening interaction.
+   *
+   * @param {number} col Tile column.
+   * @param {number} row Tile row.
+   * @param {Object} [props={}] Type-specific settings read from the map object.
+   * @returns {number} The new entity ID.
+   */
   spawn: function(col, row, props = {}) {
     let items = [];
     let foregroundColor = props.fg || 15;
@@ -2098,7 +2402,7 @@ mapper.types.coin = {
    *
    * @param {number} col - The column to spawn the coin at.
    * @param {number} row - The row to spawn the coin at.
-   * @param {Object} props - Additional properties for the coin.
+   * @param {Object} [props={}] - Additional properties for the coin.
    * @returns {number} The entity ID of the spawned coin.
    */
   spawn: function(col, row, props = {}) {
@@ -2128,6 +2432,14 @@ mapper.types.coin = {
   }
 };
 mapper.types.crate = {
+  /**
+   * Spawn a solid, pushable crate that can catch fire.
+   *
+   * @param {number} col Tile column.
+   * @param {number} row Tile row.
+   * @param {Object} [props={}] Type-specific settings read from the map object.
+   * @returns {number} The new entity ID.
+   */
   spawn: function(col, row, props = {}) {
     return b8.ECS.create(
       {
@@ -2150,6 +2462,14 @@ mapper.types.crate = {
   }
 };
 mapper.types.doorOpen = {
+  /**
+   * Spawn an open portal door with destination and sprite settings.
+   *
+   * @param {number} col Tile column.
+   * @param {number} row Tile row.
+   * @param {Object} [props={}] Type-specific settings read from the map object.
+   * @returns {number} The new entity ID.
+   */
   spawn: function(col, row, props = {}) {
     const doorProps = {
       Type: { name: "door" },
@@ -2166,12 +2486,30 @@ mapper.types.doorOpen = {
     };
     return b8.ECS.create(doorProps);
   },
+  /**
+   * Request a portal transition when a character enters this cell.
+   *
+   * @param {number} id Door entity ID.
+   * @param {number} newCol Destination tile column.
+   * @param {number} newRow Destination tile row.
+   * @param {number} dx Horizontal movement direction.
+   * @param {number} dy Vertical movement direction.
+   * @returns {boolean} Whether this move is blocked.
+   */
   onCharacterCollision: function(id, newCol, newRow, dx, dy) {
     mapper.systems.tryPortal(newCol, newRow);
     return false;
   }
 };
 mapper.types.doorStairs = {
+  /**
+   * Spawn a stairway portal using the supplied icon and destination.
+   *
+   * @param {number} col Tile column.
+   * @param {number} row Tile row.
+   * @param {Object} [props={}] Type-specific settings read from the map object.
+   * @returns {number} The new entity ID.
+   */
   spawn: function(col, row, props = {}) {
     const icon = props.icon || 197;
     const stairsProps = {
@@ -2189,6 +2527,16 @@ mapper.types.doorStairs = {
     };
     return b8.ECS.create(stairsProps);
   },
+  /**
+   * Request a portal transition when a character enters this cell.
+   *
+   * @param {number} id Door entity ID.
+   * @param {number} newCol Destination tile column.
+   * @param {number} newRow Destination tile row.
+   * @param {number} dx Horizontal movement direction.
+   * @param {number} dy Vertical movement direction.
+   * @returns {boolean} Whether this move is blocked.
+   */
   onCharacterCollision: function(id, newCol, newRow, dx, dy) {
     mapper.systems.tryPortal(newCol, newRow);
     return false;
@@ -2198,6 +2546,14 @@ mapper.types.door = {
   TILE_DOOR_OPEN: 216,
   TILE_DOOR_DEFAULT: 219,
   FLAMMABLE_DOOR_TILES: [221],
+  /**
+   * Spawn a door with collision, portal destination, and optional flammability.
+   *
+   * @param {number} col Tile column.
+   * @param {number} row Tile row.
+   * @param {Object} [props={}] Type-specific settings read from the map object.
+   * @returns {number} The new entity ID.
+   */
   spawn: function(col, row, props = {}) {
     const icon = parseInt(props.icon) || mapper.types.door.TILE_DOOR_DEFAULT;
     const doorProps = {
@@ -2223,6 +2579,16 @@ mapper.types.door = {
     }
     return b8.ECS.create(doorProps);
   },
+  /**
+   * Handle a move onto this door, opening it or requesting a portal transition.
+   *
+   * @param {number} id Door entity ID.
+   * @param {number} newCol Destination tile column.
+   * @param {number} newRow Destination tile row.
+   * @param {number} dx Horizontal movement direction.
+   * @param {number} dy Vertical movement direction.
+   * @returns {boolean} Whether this move is blocked.
+   */
   onCharacterCollision: function(id, newCol, newRow, dx, dy) {
     if (!b8.ECS.hasComponent(id, "Solid")) {
       mapper.systems.tryPortal(newCol, newRow);
@@ -2244,6 +2610,13 @@ mapper.types.door = {
    * @returns {void}
    */
   openDoor: function(id, sprite) {
+    if (!sprite) {
+      sprite = b8.ECS.getComponent(id, "Sprite");
+    }
+    if (!sprite) return;
+    if (sprite.tile === mapper.types.door.TILE_DOOR_OPEN && !b8.ECS.hasComponent(id, "Solid")) {
+      return;
+    }
     sprite.tile = mapper.types.door.TILE_DOOR_OPEN;
     b8.ECS.removeComponent(id, "Solid");
     b8.ECS.removeComponent(id, "Flammable");
@@ -2254,6 +2627,42 @@ mapper.types.door = {
       loc.row,
       "door",
       "doorOpen"
+    );
+  },
+  /**
+   * Close an open door by restoring its default tile and solid collision.
+   *
+   * This is mainly used by hold-style switches and pressure plates.
+   *
+   * @param {number} id - The entity ID of the door.
+   * @returns {void}
+   */
+  closeDoor: function(id) {
+    const sprite = b8.ECS.getComponent(id, "Sprite");
+    const loc = b8.ECS.getComponent(id, "Loc");
+    if (!sprite || !loc) return;
+    if (b8.ECS.hasComponent(id, "Solid")) return;
+    const currentMap = mapper.getCurrentMap();
+    const mapObject = currentMap.objects.find(
+      (object) => object.x === loc.col && object.y === loc.row && object.type.startsWith("door")
+    );
+    const closedIcon = parseInt(mapObject?.props?.icon) || mapper.types.door.TILE_DOOR_DEFAULT;
+    sprite.tile = closedIcon;
+    b8.ECS.addComponent(id, "Solid", {});
+    if (mapper.types.door.FLAMMABLE_DOOR_TILES.includes(closedIcon)) {
+      b8.ECS.addComponent(
+        id,
+        "Flammable",
+        {
+          temperature: 0
+        }
+      );
+    }
+    mapper.changeObjectTypeAt(
+      loc.col,
+      loc.row,
+      "door",
+      "door"
     );
   },
   /**
@@ -2281,6 +2690,14 @@ mapper.types.enemy = {
     "Medium": [5, 2, 9],
     "Hard": [8, 3, 8]
   },
+  /**
+   * Spawn an enemy with difficulty settings and an optional patrol path.
+   *
+   * @param {number} col Tile column.
+   * @param {number} row Tile row.
+   * @param {Object} [props={}] Type-specific settings read from the map object.
+   * @returns {number} The new entity ID.
+   */
   spawn: function(col, row, props = {}) {
     const initialDirection = "D";
     const difficulty = props.health || "Easy";
@@ -2345,6 +2762,15 @@ mapper.types.enemy = {
     const id = b8.ECS.create(characterProperties);
     return id;
   },
+  /**
+   * Replace an enemy patrol path and reset its follower state.
+   *
+   * @param {number} id Enemy entity ID.
+   * @param {Array<{col:number,row:number}>} steps Ordered tile destinations.
+   * @param {number|null} [animationMode=null] Path.AnimationMode; null infers loop or ping-pong.
+   * @param {number} [index=0] First path step to follow.
+   * @returns {void}
+   */
   setPath: function(id, steps, animationMode = null, index = 0) {
     if (!animationMode || animationMode === null) {
       const Loc = b8.ECS.getComponent(id, "Loc");
@@ -2362,6 +2788,7 @@ mapper.types.enemy = {
         index,
         mode: animationMode,
         dirStep: 1,
+        // A new path can begin on the next frame.
         timer: 0,
         startDir: "D"
       }
@@ -2369,7 +2796,14 @@ mapper.types.enemy = {
   }
 };
 mapper.types.fireSmall = {
-  damagePerSecond: 0.75,
+  /**
+   * Attach a temporary fire outline to the parent entity.
+   *
+   * @param {number} col Tile column.
+   * @param {number} row Tile row.
+   * @param {Object} [props={}] Type-specific settings read from the map object.
+   * @returns {number|undefined} New entity ID; undefined when props.parent is missing.
+   */
   spawn: function(col, row, props = {}) {
     if (!props.parent) return;
     return b8.ECS.create(
@@ -2386,7 +2820,8 @@ mapper.types.fireSmall = {
           depth: 100
         },
         FireSmall: {
-          duration: props.duration || 3,
+          // Store duration in seconds so the effect continues while idle.
+          duration: props.duration || mapper.CONFIG.fireSmallDurationSeconds,
           parent: props.parent
         }
       }
@@ -2394,36 +2829,64 @@ mapper.types.fireSmall = {
   }
 };
 mapper.types.fire = {
-  damagePerSecond: 3,
   color: 10,
+  /**
+   * Spawn a fire entity on the map.
+   *
+   * @param {number} col - The tile column for the fire.
+   * @param {number} row - The tile row for the fire.
+   * @param {Object} [props={}] - Optional fire configuration overrides.
+   * @param {number} [props.duration] - Seconds the fire should live.
+   * @param {number} [props.startDelayMs] - Visual delay before the fire VFX starts.
+   * @returns {number|null} The spawned fire entity ID, or null if blocked.
+   */
   spawn: function(col, row, props = {}) {
     if (mapper.hasEntityAt(col, row, "fire")) return null;
-    let duration = parseInt(props.duration);
+    let duration = parseFloat(props.duration);
     if (duration === 0) {
       duration = Infinity;
     } else {
-      duration = isNaN(duration) ? 5 : duration;
+      duration = isNaN(duration) ? mapper.CONFIG.fireLifetimeSeconds : duration;
       duration += b8.Random.range(0, 2);
     }
+    const startDelayMs = Number.isFinite(props.startDelayMs) ? props.startDelayMs : b8.Random.int(0, 400);
     return b8.ECS.create(
       {
         Type: { name: "fire" },
         Loc: { col, row },
+        // A named fire can be addressed by switches and pressure plates in
+        // exactly the same way as a named door.
+        TriggerTarget: {
+          name: props.name || null
+        },
         Sprite: {
           type: "vfx",
           id: "fire",
-          startTime: b8.Core.getNow() + b8.Random.int(0, 400),
+          startTime: b8.Core.getNow() + startDelayMs,
           fg: mapper.types.fire.color,
-          bg: 0
+          bg: 0,
+          visible: true
         },
         Fire: {
-          duration
+          duration,
+          // Keep the original lifetime so reigniting a finite fire starts a
+          // fresh burn rather than resuming an expired timer.
+          initialDuration: duration,
+          active: true
         }
       }
     );
   }
 };
 mapper.types.healthFull = {
+  /**
+   * Spawn a pickup that restores health up to the player maximum.
+   *
+   * @param {number} col Tile column.
+   * @param {number} row Tile row.
+   * @param {Object} [props={}] Unused; accepted for the shared spawn interface.
+   * @returns {number} The new entity ID.
+   */
   spawn: function(col, row, props = {}) {
     return mapper.types.pickup.spawn(
       col,
@@ -2446,6 +2909,14 @@ mapper.types.healthFull = {
   // Handled by mapper.types.health.pickupHandler
 };
 mapper.types.healthHalf = {
+  /**
+   * Spawn a pickup that restores one health point.
+   *
+   * @param {number} col Tile column.
+   * @param {number} row Tile row.
+   * @param {Object} [props={}] Unused; accepted for the shared spawn interface.
+   * @returns {number} The new entity ID.
+   */
   spawn: function(col, row, props = {}) {
     return mapper.types.pickup.spawn(
       col,
@@ -2465,6 +2936,14 @@ mapper.types.healthHalf = {
   // Handled by mapper.types.health.pickupHandler
 };
 mapper.types.health = {
+  /**
+   * Spawn a pickup that restores two health points.
+   *
+   * @param {number} col Tile column.
+   * @param {number} row Tile row.
+   * @param {Object} [props={}] Unused; accepted for the shared spawn interface.
+   * @returns {number} The new entity ID.
+   */
   spawn: function(col, row, props = {}) {
     return mapper.types.pickup.spawn(
       col,
@@ -2498,7 +2977,7 @@ mapper.types.key = {
    *
    * @param {number} col - The column to spawn the key at.
    * @param {number} row - The row to spawn the key at.
-   * @param {Object} props - Additional properties for the key (e.g., fg, bg colors).
+   * @param {Object} [props={}] - Additional properties for the key (e.g., fg, bg colors).
    * @returns {number} The entity ID of the spawned key.
    */
   spawn: function(col, row, props = {}) {
@@ -2530,6 +3009,14 @@ mapper.types.key = {
   }
 };
 mapper.types.pickup = {
+  /**
+   * Spawn a consumable reward with a sprite and type-specific pickup properties.
+   *
+   * @param {number} col Tile column.
+   * @param {number} row Tile row.
+   * @param {Object} [props={}] Type-specific settings read from the map object.
+   * @returns {number|undefined} New entity ID; undefined when props.type is missing.
+   */
   spawn: function(col, row, props = {}) {
     if (!props.type) return;
     return b8.ECS.create(
@@ -2554,6 +3041,14 @@ mapper.types.pickup = {
   }
 };
 mapper.types.player = {
+  /**
+   * Spawn the player with health, combat, direction, and animation components.
+   *
+   * @param {number} [col=0] Tile column.
+   * @param {number} [row=0] Tile row.
+   * @param {Object} [props={}] Type-specific settings read from the map object.
+   * @returns {number} The new entity ID.
+   */
   spawn: function(col = 0, row = 0, props = {}) {
     const player = b8.ECS.create(
       {
@@ -2590,6 +3085,14 @@ mapper.types.player = {
   }
 };
 mapper.types.signpost = {
+  /**
+   * Spawn a solid signpost with readable and triggerable message actions.
+   *
+   * @param {number} col Tile column.
+   * @param {number} row Tile row.
+   * @param {Object} [props={}] Type-specific settings read from the map object.
+   * @returns {number} The new entity ID.
+   */
   spawn: function(col, row, props = {}) {
     return b8.ECS.create(
       {
@@ -2612,6 +3115,7 @@ mapper.types.signpost = {
   /**
    * Handle the signpost being triggered (Button A).
    *
+   * @param {number} playerId - Acting player entity ID; unused by this handler.
    * @param {number} id - The entity ID of the signpost.
    * @returns {void}
    */
@@ -2626,6 +3130,14 @@ mapper.types.signpost = {
   }
 };
 mapper.types.start = {
+  /**
+   * Record the starting doorway and move the existing player to this cell.
+   *
+   * @param {number} col Tile column.
+   * @param {number} row Tile row.
+   * @param {Object} [props={}] Unused; accepted for the shared spawn interface.
+   * @returns {void} Moves the existing player; does not create an entity.
+   */
   spawn: function(col, row, props = {}) {
     mapper.lastPosition = {
       col,
@@ -2635,7 +3147,112 @@ mapper.types.start = {
     b8.ECS.setLoc(mapper.player, col, row);
   }
 };
+mapper.types.switchHold = {
+  /**
+   * Spawn a hold-style pressure plate.
+   *
+   * Hold switches remain active only while something is standing on them. The
+   * pressure-plate system updates the linked target every frame.
+   *
+   * @param {number} col The map column.
+   * @param {number} row The map row.
+   * @param {Object} [props={}] Saved object properties from the map editor.
+   * @returns {number} The created entity ID.
+   */
+  spawn: function(col, row, props = {}) {
+    return b8.ECS.create(
+      {
+        Type: { name: "switchHold" },
+        Loc: { col, row },
+        Sprite: {
+          tile: 254,
+          fg: props.fg || 10,
+          bg: props.bg || 0,
+          depth: 1
+        },
+        TriggerTarget: {
+          name: props.name || null,
+          target: props.target || "",
+          action: props.action || "open",
+          active: false,
+          requires: props.requires || "Player or Pushable"
+        },
+        PressurePlate: {
+          requires: props.requires || "Player or Pushable"
+        }
+      }
+    );
+  }
+};
+mapper.types.switchToggle = {
+  /**
+   * Spawn a standard toggle switch.
+   *
+   * Toggle switches activate when the player triggers them manually and then
+   * stay in their new state until triggered again.
+   *
+   * @param {number} col The map column.
+   * @param {number} row The map row.
+   * @param {Object} [props={}] Saved object properties from the map editor.
+   * @returns {number} The created entity ID.
+   */
+  spawn: function(col, row, props = {}) {
+    return b8.ECS.create(
+      {
+        Type: { name: "switchToggle" },
+        Loc: { col, row },
+        Sprite: {
+          tile: 82,
+          fg: props.fg || 10,
+          bg: props.bg || 0
+        },
+        Solid: {},
+        Action: {
+          ButtonA: "trigger"
+        },
+        TriggerTarget: {
+          name: props.name || null,
+          target: props.target || "",
+          action: props.action || "toggle",
+          active: false,
+          message: props.message || ""
+        }
+      }
+    );
+  },
+  /**
+   * Toggle the switch and apply its configured action to the named target.
+   *
+   * @param {number} playerId The player using the switch.
+   * @param {number} id The switch entity ID.
+   * @returns {void}
+   */
+  triggerHandler: function(playerId, id) {
+    const trigger = b8.ECS.getComponent(id, "TriggerTarget");
+    const sprite = b8.ECS.getComponent(id, "Sprite");
+    if (!trigger || !sprite) return;
+    trigger.active = !trigger.active;
+    sprite.fg = trigger.active ? 14 : 10;
+    mapper.helpers.applySwitchActionByName(
+      trigger.target,
+      trigger.action,
+      trigger.active
+    );
+    if (trigger.message) {
+      b8.Dialog.show(mapper.helpers.processChatText(trigger.message));
+    }
+    b8.Sfx.play("ui/click/004");
+  }
+};
 mapper.types.vfx = {
+  /**
+   * Spawn a timed visual effect with optional sprite offsets and colours.
+   *
+   * @param {number} col Tile column.
+   * @param {number} row Tile row.
+   * @param {Object} [props={}] Type-specific settings read from the map object.
+   * @returns {number|Object} New entity ID, or an empty object when props.id is missing.
+   */
   spawn: function(col, row, props = {}) {
     if (!props.id) return {};
     return b8.ECS.create(
