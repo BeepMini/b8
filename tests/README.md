@@ -24,6 +24,13 @@ node --test --watch tests/*.test.js
 | `text-box-borders.test.js` | Directional borders, horizontal/vertical fallbacks, custom box definitions, styled boxes, and menu integration. |
 | `viewport.test.js` | Clipping and offset setup, nested/error restoration, scoped clearing, supported render paths, validation, and synchronous-only callbacks. |
 | `recorder.test.js` | Recorder timing, frame sources, completion/download handling, keyboard toggles, and capture failure recovery. |
+| `core-lifecycle.test.js` | Real frame-loop accumulation, capped updates, input/particle updates, stop/restart, scene switches during updates, and async bookkeeping. |
+| `canvas-pixels.test.js` | Optional native canvas checks for all five drawing paths, nested clipping, HUD-safe clearing, error restoration, caller paths, and sprite transparency. |
+
+The input tests also exercise mobile prompts, cancellation, failures, and wrapped
+desktop editing. Tilemap tests compare 720 successive edits against complete map
+regeneration, including thin maps and all edge modes. ECS tests compare 160 mixed
+entity/component edits against an independent query and spatial-index model.
 
 ## Test environment
 
@@ -34,11 +41,26 @@ cursor blink intervals are controlled, avoiding sleeps and live timers.
 
 Browser canvas calls are recorded with their coordinates, image identities, and
 colours. Fonts supply metadata rather than loading images. Scene tests observe
-frame scheduling instead of starting a browser animation loop. These substitutes
+frame scheduling; Core lifecycle tests run the actual loop with a controlled clock
+and animation-frame queue. These substitutes
 allow deterministic checks of engine behavior without asserting on private state.
 
-Browser QA is still needed for actual font/image loading, rendered pixels and
+Browser QA is still needed for actual font/image loading, browser rendering and
 layout, audio, platform keyboard behavior, touch, and canvas implementation quirks.
+
+## Optional native canvas tests
+
+Pixel tests use `@napi-rs/canvas` when installed. Without it, those five tests are
+explicitly skipped so the ordinary suite stays dependency-free. An existing copy
+can also be selected without installing a project dependency:
+
+```bash
+BEEP8_CANVAS_MODULE=/absolute/path/to/@napi-rs/canvas npm test
+```
+
+An invalid explicit module path fails the run instead of skipping. These tests
+use generated glyph images and compare every canvas pixel, without requiring a
+browser or changing engine rendering. They complement browser QA.
 
 ## Executable TODO regressions
 
@@ -48,7 +70,14 @@ ordinary failures and does not fail the command solely because a TODO fails.
 An exit code of zero therefore means **no unexpected failures**, not that every
 known defect has been fixed. Check the `todo` total as well as `pass` and `fail`.
 
-There are currently no outstanding TODO regressions.
+There are currently no outstanding TODO regressions. Desktop text entry restores
+the previous cursor visibility on completion or failure. Canceling a mobile prompt
+returns an empty string and releases the input capture context.
+
+Stopping or replacing a frame loop during update or render now ends the old frame
+after its callback returns. Remaining simulation steps, presentation, and scheduling
+are skipped. Ordinary regression tests check that a replacement scene retains one
+scheduled frame and begins updating on its own frame.
 
 Saved inventory, default-state isolation, object tile defaults, autotile
 transformations, particle gravity, regex inventory filtering, and text-entry casing

@@ -224,3 +224,97 @@ test( 'raw-key contexts preserve the outer modal alias queue', async () => {
 	assert.deepEqual( plain( await b8.Input.readKeyAsync() ), [ 'Z', 'ButtonA' ] );
 	b8.Input.popContext();
 } );
+
+test( 'text wrapping and backspace across rows preserve the edited value', async () => {
+	const { b8, window } = setupTextInput();
+	const line = b8.Input.readLine( '', '', -1, 2 );
+	for ( const key of [ 'a', 'b', 'c', 'Backspace', 'Backspace', 'd', 'Enter' ] ) {
+		window.dispatchEvent( keyEvent( 'keydown', key ) );
+	}
+	assert.equal( await line, 'ad' );
+	assert.equal( b8.Core.drawState.cursorVisible, false );
+} );
+
+test( 'failed text reads release their capture context and pending operation', async () => {
+	const { b8, window } = setupTextInput();
+	const error = new Error( 'input canceled' );
+	const line = b8.Input.readLine( '', '', -1 );
+	b8.Core.failAsync( 'b8.Async.key', error );
+	await assert.rejects( line, thrown => thrown === error );
+	assert.equal( b8.Core.hasPendingAsync(), false );
+	window.dispatchEvent( keyEvent( 'keydown', 'w' ) );
+	assert.equal( b8.Input.keyJustPressed( 'ArrowUp' ), true );
+} );
+
+test( 'mobile text retries empty input, filters unsupported characters and applies the length limit', async () => {
+	const { b8, setGlobal } = setupTextInput();
+	const answers = [ '   ', 'wa!😀SD   ' ];
+	const prompts = [];
+	const waits = [];
+	const printed = [];
+	b8.Core.isMobile = () => true;
+	b8.print = text => printed.push( text );
+	b8.Async = { wait: async seconds => { waits.push( seconds ); } };
+	setGlobal( 'prompt', ( ...args ) => { prompts.push( args ); return answers.shift(); } );
+	assert.equal( await b8.Input.readLine( '', 'initial', 4 ), 'wa!S' );
+	assert.deepEqual( prompts, [ [ '', 'initial' ], [ '', 'initial' ] ] );
+	assert.deepEqual( waits, [ 0.333, 0.333, 0.2 ] );
+	assert.deepEqual( printed, [ 'wa!S\n' ] );
+} );
+
+test( 'mobile text preserves case and supports unlimited length', async () => {
+	const { b8, setGlobal } = setupTextInput();
+	b8.Core.isMobile = () => true;
+	b8.print = () => {};
+	b8.Async = { wait: async () => {} };
+	setGlobal( 'prompt', () => 'wasd WASD 123' );
+	assert.equal( await b8.Input.readLine( '', '', -1 ), 'wasd WASD 123' );
+} );
+
+test( 'mobile prompt failures restore the outer input context', async () => {
+	const { b8, window, setGlobal } = setupTextInput();
+	b8.Core.isMobile = () => true;
+	b8.Async = { wait: async () => {} };
+	const error = new Error( 'prompt unavailable' );
+	setGlobal( 'prompt', () => { throw error; } );
+	await assert.rejects( b8.Input.readLine( '', '', -1 ), thrown => thrown === error );
+	window.dispatchEvent( keyEvent( 'keydown', 'z' ) );
+	assert.equal( b8.Input.keyJustPressed( 'ButtonA' ), true );
+} );
+
+/** Both hidden and visible caller cursors survive an input rejection unchanged. */
+test( 'failed desktop input restores previous cursor visibility', async () => {
+	for ( const visible of [ false, true ] ) {
+		const { b8 } = setupTextInput();
+		b8.Core.drawState.cursorVisible = visible;
+		const line = b8.Input.readLine( '', '', -1 );
+		b8.Core.failAsync( 'b8.Async.key', new Error( 'input canceled' ) );
+		await assert.rejects( line, /input canceled/ );
+		assert.equal( b8.Core.drawState.cursorVisible, visible );
+	}
+} );
+
+/** Cancel completes once and returns control to gameplay instead of reopening the prompt. */
+test( 'canceling the mobile prompt returns an empty line without throwing', async () => {
+	const { b8, window, setGlobal } = setupTextInput();
+	let prompts = 0;
+	b8.Core.isMobile = () => true;
+	b8.print = () => {};
+	b8.Async = { wait: async () => {} };
+	setGlobal( 'prompt', () => { prompts++; return null; } );
+	assert.equal( await b8.Input.readLine( '', '', -1 ), '' );
+	assert.equal( prompts, 1 );
+	window.dispatchEvent( keyEvent( 'keydown', 'w' ) );
+	assert.equal( b8.Input.keyJustPressed( 'ArrowUp' ), true );
+} );
+
+/** Rendering can fail before a key read begins; cleanup still restores the cursor. */
+test( 'desktop text drawing failures restore cursor and gameplay input', async () => {
+	const { b8, window } = setupTextInput();
+	b8.TextRenderer.print = () => { throw new Error( 'drawing failed' ); };
+	await assert.rejects( b8.Input.readLine( '', '', -1 ), /drawing failed/ );
+	assert.equal( b8.Core.drawState.cursorVisible, false );
+	assert.equal( b8.Core.hasPendingAsync(), false );
+	window.dispatchEvent( keyEvent( 'keydown', 'w' ) );
+	assert.equal( b8.Input.keyJustPressed( 'ArrowUp' ), true );
+} );

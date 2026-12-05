@@ -207,3 +207,42 @@ test( 'map transformations handle empty dimensions and reject fractional shifts'
 	assert.throws( () => b8.Tilemap.shift( map, 0.5, 0 ) );
 	assert.throws( () => b8.Tilemap.resize( map, -1, 2 ) );
 } );
+
+/** Compare incremental edits with an independently regenerated map after every edit. */
+test( 'long edit sequences remain equivalent to regeneration across edge modes and thin maps', () => {
+	const { b8 } = loadEngine( [ 'random', 'tilemap' ] );
+	const tiles = base => Object.fromEntries( Array.from( { length: 16 }, ( _, mask ) => [ mask, base + mask ] ) );
+	const colours = Object.fromEntries( Array.from( { length: 16 }, ( _, mask ) => [ mask, { fg: mask } ] ) );
+	for ( const edgeMode of [ 'open', 'connect', 'wrap' ] ) {
+		b8.Tilemap.addAutotileSet( `a-${edgeMode}`, { tiles: tiles( 100 ), colours, edgeMode } );
+		b8.Tilemap.addAutotileSet( `b-${edgeMode}`, { tiles: tiles( 200 ), edgeMode } );
+		const pattern = {
+			'.': { t: 0, fg: 15, bg: 0 },
+			'#': { t: `auto:a-${edgeMode}`, fg: 3, coll: true, data: { kind: 'a' } },
+			'&': { t: `wall:a-${edgeMode}`, fg: 5, coll: true, data: { kind: 'a' } },
+			'+': { t: `auto:b-${edgeMode}`, fg: 7, colours: { 2: { fg: 0 } } },
+			T: { t: 182, fg: 12, coll: true }
+		};
+		for ( const [ width, height ] of [ [ 7, 5 ], [ 1, 5 ], [ 5, 1 ] ] ) {
+			const grid = Array.from( { length: height }, () => Array( width ).fill( '.' ) );
+			const map = b8.Tilemap.createFromArray( grid, pattern );
+			let seed = 12345;
+			for ( let step = 0; step < 80; step++ ) {
+				// Keep edit generation independent of the engine RNG: regeneration
+				// deliberately reseeds that RNG, which must not change this sequence.
+				seed = ( Math.imul( seed, 1664525 ) + 1013904223 ) >>> 0;
+				const col = seed % width;
+				const row = ( seed >>> 8 ) % height;
+				const symbol = [ '.', '#', '&', '+', 'T' ][ ( seed >>> 16 ) % 5 ];
+				grid[ row ][ col ] = symbol;
+				b8.Tilemap.setTile( map, col, row, pattern[ symbol ] );
+				const expected = b8.Tilemap.createFromArray( grid, pattern );
+				// Compare artwork, colours, collision, data and masks. Metadata can
+				// differ in representation between raw definitions and generated maps.
+				assert.deepEqual( plain( map.map( line => line.map( tile => tile.slice( 0, 6 ) ) ) ),
+					plain( expected.map( line => line.map( tile => tile.slice( 0, 6 ) ) ) ),
+					`${edgeMode}, ${width}x${height}, edit ${step}` );
+			}
+		}
+	}
+} );

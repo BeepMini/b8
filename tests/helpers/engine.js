@@ -28,6 +28,8 @@ export function loadEngine( modules ) {
 	const clock = { now: 1000 };
 	const intervals = new Map();
 	let nextInterval = 1;
+	const frames = new Map();
+	let nextFrame = 1;
 	/** A controlled clock keeps save timestamps and animation checks deterministic. */
 	class Clock extends Date {
 		static now() { return clock.now; }
@@ -50,7 +52,12 @@ export function loadEngine( modules ) {
 		getBoundingClientRect: () => ( { left: 10, top: 20, width: 144, height: 120 } )
 	} );
 	window.performance = { now: () => clock.now };
-	window.cancelAnimationFrame = () => {};
+	window.requestAnimationFrame = callback => {
+		const id = nextFrame++;
+		frames.set( id, callback );
+		return id;
+	};
+	window.cancelAnimationFrame = id => frames.delete( id );
 	const b8 = {};
 	const context = vm.createContext( {
 		b8, document, window, console, Event, CustomEvent, Date: Clock, atob, btoa,
@@ -83,8 +90,20 @@ export function loadEngine( modules ) {
 	b8.Utilities.fatal = message => { throw new Error( String( message ) ); };
 	b8.Utilities.log = () => {};
 	document.addEventListener( 'b8.stateChange', event => events.push( plain( event.detail ) ) );
-	return { b8, document, window, canvas, ctx, storage, events, draws, clock, intervals,
-		evaluate: code => vm.runInContext( code, context ) };
+	return { b8, document, window, canvas, ctx, storage, events, draws, clock, intervals, frames,
+		evaluate: code => vm.runInContext( code, context ),
+		/** Inject a platform service such as prompt() or a native canvas Path2D. */
+		setGlobal( name, value ) { context[ name ] = value; },
+		/** Advance one scheduled frame without sleeping or invoking real browser timers. */
+		async advanceFrame( milliseconds ) {
+			const next = frames.entries().next().value;
+			if ( !next ) throw new Error( 'No animation frame is scheduled.' );
+			const [ id, callback ] = next;
+			frames.delete( id );
+			clock.now += milliseconds;
+			await callback( clock.now );
+		}
+	};
 }
 
 /**

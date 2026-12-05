@@ -98,3 +98,48 @@ test( 'invalid ECS arguments fail before creating components or systems', () => 
 	assert.throws( () => b8.ECS.addSystem( 'invalid', () => {}, 1.5 ) );
 	assert.deepEqual( plain( b8.ECS.getAllEntities() ), [] );
 } );
+
+/** Model entity locations independently and compare every spatial/query result. */
+test( 'mixed entity edits keep component queries and spatial indexing synchronized', () => {
+	const { b8 } = loadEngine( [ 'ecs' ] );
+	const model = new Map();
+	let seed = 4567;
+	for ( let step = 0; step < 160; step++ ) {
+		seed = ( Math.imul( seed, 1664525 ) + 1013904223 ) >>> 0;
+		const ids = [ ...model.keys() ];
+		const id = ids[ seed % ids.length ];
+		const col = ( seed >>> 8 ) % 5 - 2;
+		const row = ( seed >>> 16 ) % 5 - 2;
+		const action = step % 6;
+		if ( action === 0 || !ids.length ) {
+			const created = b8.ECS.create( { Type: { name: 'test' }, Loc: { col, row } } );
+			model.set( created, { loc: { col, row }, health: false } );
+		} else if ( action === 1 ) {
+			b8.ECS.setComponent( id, 'Loc', { col, row } );
+			model.get( id ).loc = { col, row };
+		} else if ( action === 2 ) {
+			b8.ECS.removeComponent( id, 'Loc' );
+			model.get( id ).loc = null;
+		} else if ( action === 3 ) {
+			b8.ECS.removeEntity( id );
+			model.delete( id );
+		} else if ( action === 4 ) {
+			b8.ECS.setComponent( id, 'Health', { value: 3 } );
+			model.get( id ).health = true;
+		} else {
+			b8.ECS.removeComponent( id, 'Health' );
+			model.get( id ).health = false;
+		}
+		const expected = [ ...model.entries() ];
+		assert.deepEqual( plain( b8.ECS.query( 'Loc', 'Health' ) ).sort(),
+			expected.filter( ( [ , value ] ) => value.loc && value.health ).map( ( [ id ] ) => id ).sort() );
+		assert.equal( b8.ECS.countByType( 'test' ), model.size );
+		for ( let y = -2; y <= 2; y++ ) {
+			for ( let x = -2; x <= 2; x++ ) {
+				assert.deepEqual( plain( b8.ECS.entitiesAt( x, y ) ).sort(), expected
+					.filter( ( [ , value ] ) => value.loc?.col === x && value.loc?.row === y )
+					.map( ( [ id ] ) => id ).sort(), `edit ${step}, cell ${x},${y}` );
+			}
+		}
+	}
+} );
