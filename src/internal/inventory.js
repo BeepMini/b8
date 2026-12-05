@@ -10,11 +10,25 @@
 		'b8.initComplete',
 		() => {
 
-			b8.Inventory.reset();
+			b8.Inventory.init();
 
 		},
 		{ once: true }
 	);
+
+
+	/**
+	 * Initialize missing inventory fields without discarding restored game progress.
+	 * Called after persistent state is initialized; reset remains an explicit clear.
+	 *
+	 * @returns {void}
+	 */
+	b8.Inventory.init = function() {
+		if ( !b8.data ) b8.State.init( {} );
+		b8.data.inventory ??= {};
+		b8.data.inventory.counts ??= {};
+		b8.data.inventory.flags ??= {};
+	};
 
 
 	/**
@@ -143,6 +157,7 @@
 	 *   const special = b8.Inventory.filter(/^potion-|^scroll-/);
 	 *
 	 * @param {string|RegExp} match Item ID prefix or regex to match.
+	 * Each regex search starts at index zero; the caller's lastIndex is preserved.
 	 * @returns {Array<{id:string,count:number}>} Matching items with counts.
 	 */
 	b8.Inventory.filter = function( match ) {
@@ -153,6 +168,9 @@
 		const counts = b8.data.inventory.counts;
 		// Check if `match` is a regular expression
 		const isRegex = match instanceof RegExp;
+		// Use a private regex so global/sticky matches do not change the caller's
+		// lastIndex or carry their previous match position into the next item.
+		const regex = isRegex ? new RegExp( match.source, match.flags ) : null;
 		// Ensure the `match` parameter is a valid string or RegExp
 		if ( !isRegex ) b8.Utilities.checkString( 'match', match );
 
@@ -165,10 +183,11 @@
 
 			// Skip items with a count of 0 or less
 			if ( count <= 0 ) continue;
+			if ( regex ) regex.lastIndex = 0;
 
 			// Check if the item ID matches the given prefix or regex
 			if (
-				( isRegex && match.test( id ) ) || // If `match` is a regex, test the ID
+				( isRegex && regex.test( id ) ) || // Test each ID independently.
 				( !isRegex && id.includes( match ) ) // If `match` is a string, check if the ID includes it
 			) {
 				out.push( { id, count } );

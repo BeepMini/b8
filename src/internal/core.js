@@ -98,13 +98,17 @@
 	 */
 	b8.Core.resetAll = function() {
 
-		// Loop through all b8 namespaces and reset them if they have a
-		// reset() method.
+		// Inventory lives in persistent state. Do not clear it after State.reset
+		// restores a save, regardless of namespace registration order.
 		for ( const ns in b8 ) {
+			if ( ns === 'Inventory' ) continue;
 			if ( b8[ ns ] && typeof b8[ ns ].reset === "function" ) {
 				b8[ ns ].reset();
 			}
 		}
+
+		// Supply missing inventory fields only after every state reset has finished.
+		if ( b8.Inventory ) b8.Inventory.init();
 
 	};
 
