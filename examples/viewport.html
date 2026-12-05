@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+	<meta charset="utf-8">
+	<meta name="viewport" content="width=device-width, initial-scale=1">
+	<title>Drawing viewport below a HUD</title>
+	<link rel="stylesheet" href="example.css">
+	<script src="../dist/b8.js"></script>
+	<!-- Preview the viewport source without modifying distribution files. -->
+	<script src="../src/internal/utilities.js"></script>
+	<script src="../src/internal/core.js"></script>
+	<script src="../src/internal/textrenderer.js"></script>
+	<script src="../src/public.js"></script>
+	<script>
+		const HUD_ROWS = 2;
+		let elapsed = 0;
+
+		/** Advance the demonstration animation in seconds. */
+		function update( dt ) {
+			elapsed += dt;
+		}
+
+		/** Draw using ordinary world coordinates, including pixels above its origin. */
+		function drawWorld() {
+			// This clear affects only the viewport and cannot overwrite the HUD.
+			b8.cls( 0 );
+			b8.color( 5, 0 );
+			const width = b8.CONFIG.SCREEN_COLS * b8.CONFIG.CHR_WIDTH;
+			b8.fillRect( 0, 0, width, 48 );
+			// The moving sprite crosses the viewport's upper edge and is clipped.
+			b8.color( 10, -1 );
+			b8.spr( 266, 24, Math.sin( elapsed * 2 ) * 24 );
+			b8.locate( 1, 5 );
+			b8.color( 15, 0 );
+			b8.print( 'World coordinates\nstart below the HUD.' );
+			b8.locate( 1, 9 );
+			b8.print( 'The world calls cls()\nevery frame.' );
+		}
+
+		/** Draw the fixed HUD first so an escaped world draw would visibly erase it. */
+		function render() {
+			b8.color( 15, 8 );
+			b8.locate( 0, 0 );
+			b8.printRect( b8.CONFIG.SCREEN_COLS, HUD_ROWS, ' ' );
+			b8.locate( 1, 0 );
+			b8.print( 'FIXED HUD' );
+			b8.locate( 1, 1 );
+			b8.print( 'Clip protects this.' );
+
+			b8.locate( 0, HUD_ROWS );
+			b8.withViewport( b8.CONFIG.SCREEN_COLS, b8.CONFIG.SCREEN_ROWS - HUD_ROWS,
+				drawWorld, { offsetY: HUD_ROWS * b8.CONFIG.CHR_HEIGHT } );
+		}
+
+		/** Start a normal frame loop; the viewport changes no screen or game settings. */
+		function main() {
+			b8.frame( render, update );
+		}
+
+		window.addEventListener( 'load', () => b8.init( main, {
+			NAME: 'Viewport and HUD', SCREEN_COLS: 24, SCREEN_ROWS: 18, TOUCH_VJOY: false
+		} ) );
+	</script>
+</head>
+<body></body>
+</html>
