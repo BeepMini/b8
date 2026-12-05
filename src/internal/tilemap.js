@@ -497,19 +497,20 @@
 
 	/**
 	 * Shift and wrap a tilemap array by the specified amount.
+	 * Recalculates changed autotile connections after the full map has moved.
 	 *
 	 * @param {Array} tilemap The tilemap array to shift.
 	 * @param {number} dx The amount to shift the tilemap in the x direction.
 	 * @param {number} dy The amount to shift the tilemap in the y direction.
-	 * @returns {void}
+	 * @returns {Array} The shifted map; the source map is not modified.
 	 */
 	b8.Tilemap.shift = function( tilemap, dx, dy ) {
 
 		b8.Utilities.checkArray( "tilemap", tilemap );
-		b8.Utilities.checkNumber( "dx", dx );
-		b8.Utilities.checkNumber( "dy", dy );
+		b8.Utilities.checkInt( "dx", dx );
+		b8.Utilities.checkInt( "dy", dy );
 
-		const width = tilemap[ 0 ].length;
+		const width = tilemap[ 0 ]?.length ?? 0;
 		const height = tilemap.length;
 
 		const newTilemap = b8.Tilemap.createEmptyTilemap( width, height );
@@ -517,13 +518,15 @@
 		for ( let y = 0; y < height; y++ ) {
 			for ( let x = 0; x < width; x++ ) {
 
-				const newX = ( x + dx + width ) % width;
-				const newY = ( y + dy + height ) % height;
+				// Normalize signed shifts of any size, including more than one map width.
+				const newX = ( ( x + dx ) % width + width ) % width;
+				const newY = ( ( y + dy ) % height + height ) % height;
 				newTilemap[ newY ][ newX ] = [ ...tilemap[ y ][ x ] ];
 
 			}
 		}
 
+		refreshAutotiles_( newTilemap );
 		return newTilemap;
 
 	};
@@ -531,6 +534,7 @@
 
 	/**
 	 * Resize a tilemap array to the specified width and height.
+	 * Recalculates changed autotiles against the new boundaries and edge mode.
 	 *
 	 * @param {Array} tilemap The tilemap array to resize.
 	 * @param {number} width The new width of the tilemap.
@@ -540,8 +544,8 @@
 	b8.Tilemap.resize = function( tilemap, width, height ) {
 
 		b8.Utilities.checkArray( "tilemap", tilemap );
-		b8.Utilities.checkInt( "width", width );
-		b8.Utilities.checkInt( "height", height );
+		b8.Utilities.checkInt( "width", width, 0 );
+		b8.Utilities.checkInt( "height", height, 0 );
 
 		const newTilemap = b8.Tilemap.createEmptyTilemap( width, height );
 
@@ -555,6 +559,7 @@
 			}
 		}
 
+		refreshAutotiles_( newTilemap );
 		return newTilemap;
 
 	};
@@ -720,6 +725,22 @@
 
 
 	/**
+	 * Refresh a completed map after a structural change. Unchanged masks retain
+	 * their existing random artwork and colours; collision and game data stay intact.
+	 *
+	 * @param {Array} tilemap The resolved map with all cells already in place.
+	 * @returns {void}
+	 */
+	function refreshAutotiles_( tilemap ) {
+		for ( let row = 0; row < tilemap.length; row++ ) {
+			for ( let col = 0; col < tilemap[ row ].length; col++ ) {
+				refreshAutotile_( tilemap, col, row );
+			}
+		}
+	}
+
+
+	/**
 	 * Get a text map and convert it to an array of arrays.
 	 *
 	 * An example text map might look like:
@@ -729,27 +750,31 @@
 	 *    # 2 2 #
 	 *    #######
 	 *
-	 * Returns unresolved symbols. Optionally pass this grid through applyRules
-	 * before createFromArray resolves artwork, colours, collision, and data.
+	 * Returns unresolved symbols, optionally decorated by ordered rules before
+	 * createFromArray resolves artwork, colours, collision, and data.
 	 *
 	 * @param {string} mapText The text map to convert.
-	 * @returns {Array} The converted tilemap array.
+	 * @param {Array<{match: Array, replace: Array}>} [rules=[]] Ordered decoration rules.
+	 * @returns {string[][]} The converted symbol grid after any rules have run.
 	 */
-	b8.Tilemap.convertFromText = function( mapText ) {
+	b8.Tilemap.convertFromText = function( mapText, rules = [] ) {
 
 		b8.Utilities.checkString( "text", mapText );
+		b8.Utilities.checkArray( 'rules', rules );
 
 		// Don't trim the text as we want to preserve the whitespace.
 		// These may be empty tiles.
 		const lines = mapText.split( '\n' );
 
-		// Remove any lines that are just whitespace.
+		// Remove empty lines, keeping rows made of space tiles intact.
 		const filteredLines = lines.filter( line => line !== '' );
 		if ( filteredLines.length === 0 ) b8.Utilities.fatal( "No valid lines found in the map text." );
 
 		const map = filteredLines.map( row => row.split( '' ) );
 
-		return map;
+		// Reuse the same rule pipeline as array-based maps, skipping the extra
+		// copy and rule processing when the caller only wants text conversion.
+		return rules.length ? b8.Tilemap.applyRules( map, rules ) : map;
 
 	};
 
@@ -941,7 +966,8 @@
 				// Both prefixes describe the same neighbour-based artwork selection.
 				if ( autotileType_( tileId ) ) {
 					// Keep the same mask used to choose the artwork, including edgeMode.
-					const autotile = pickAutotile( x, y, grid, tileId, cell => autotileType_( tilePattern[ cell ]?.t ) );
+					const autotile = pickAutotile( x, y, grid, tileId, cell =>
+						tilePattern[ cell ] ? autotileType_( tilePattern[ cell ].t ) : defaultType );
 					tileId = autotile.tileId;
 					autotileMask = autotile.mask;
 					autotileColours = autotile.colours;
@@ -986,6 +1012,8 @@
 			}
 		}
 
+		// Default autotiles need their neighbours in place before artwork is resolved.
+		if ( defaultType ) refreshAutotiles_( tilemap );
 		return tilemap;
 
 	};

@@ -661,8 +661,9 @@
 
 
 	/**
-	 * Deep merge objects and returns new object. Does not modify objects.
-	 * Merges arrays by index.
+	 * Deep merge objects into an independent new object. Does not modify inputs.
+	 * Arrays merge by index: incoming items replace matching indices while trailing
+	 * defaults remain. Nested values are copied, so live state cannot mutate defaults.
 	 *
 	 * @param {...object} objects - Objects to merge
 	 * @returns {Object} New object with merged key/values
@@ -686,7 +687,7 @@
 							prev[ key ] = b8.Utilities.deepMergeByIndex( existingValue, newValue );
 						}
 						else {
-							prev[ key ] = newValue;
+							prev[ key ] = copyMergeValue_( newValue );
 						}
 					}
 				);
@@ -837,19 +838,31 @@
 
 
 	/**
-	 * Copies incoming array values by index, preserving trailing target values.
+	 * Copy a nested merge value without retaining mutable references to its source.
 	 *
-	 * @param {Array} Arr1 - The target array, modified in place.
-	 * @param {Array} Arr2 - Incoming values that overwrite matching indices.
-	 * @returns {Array} The merged array.
+	 * @param {*} value A plain object, array, or primitive state value.
+	 * @returns {*} An independent value with the same nested contents.
 	 */
-	function mergeArraysByIndex( Arr1, Arr2 ) {
+	function copyMergeValue_( value ) {
+		if ( Array.isArray( value ) ) return value.map( copyMergeValue_ );
+		if ( value && typeof value === 'object' ) return b8.Utilities.deepMergeByIndex( value );
+		return value;
+	}
 
-		for ( let i = 0; i < Arr2.length; i++ ) {
-			Arr1[ i ] = Arr2[ i ];
+
+	/**
+	 * Copy incoming array values by index, preserving trailing target values.
+	 *
+	 * @param {Array} target Original default values, never modified.
+	 * @param {Array} incoming Values that replace matching indices.
+	 * @returns {Array} An independent merged array.
+	 */
+	function mergeArraysByIndex( target, incoming ) {
+		const merged = target.map( copyMergeValue_ );
+		for ( let i = 0; i < incoming.length; i++ ) {
+			merged[ i ] = copyMergeValue_( incoming[ i ] );
 		}
-
-		return Arr1;
+		return merged;
 
 	}
 
