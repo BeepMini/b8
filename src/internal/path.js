@@ -33,7 +33,9 @@
 	 * F + direction - face direction without moving (U/D/L/R)
 	 *
 	 * Each command can be followed by a number to indicate how many steps to take.
-	 * If no number is provided, it defaults to 1.
+	 * If no number is provided, it defaults to 1. Zero counts do nothing.
+	 * Pauses retain the latest movement or facing direction. Commands are
+	 * case-insensitive and whitespace is ignored.
 	 *
 	 * Examples:
 	 * "UUDDLRLR" - up 2, down 2, left 1, right 1, left 1, right 1
@@ -53,7 +55,7 @@
 		b8.Utilities.checkNumber( 'startRow', startRow );
 		b8.Utilities.checkNumber( 'startCol', startCol );
 		b8.Utilities.checkString( 'initialDir', initialDir );
-		if ( !'UDLR'.includes( initialDir ) ) {
+		if ( initialDir.length !== 1 || !'UDLR'.includes( initialDir ) ) {
 			b8.Utilities.fatal( 'Path.parseCode: initialDir must be one of U, D, L, R' );
 		}
 
@@ -62,7 +64,7 @@
 		let currentDir = initialDir;
 		const steps = [];
 
-		const cleaned = code.replace( /\s+/g, '' ).toUpperCase();
+		const cleaned = _normalizeCode( code );
 		let i = 0;
 
 		while ( i < cleaned.length ) {
@@ -78,6 +80,7 @@
 				i = index;
 
 				for ( let n = 0; n < count; n++ ) {
+					currentDir = cmd;
 					col += movementMap[ cmd ].dx;
 					row += movementMap[ cmd ].dy;
 					_pushStep( steps, col, row, cmd );
@@ -114,6 +117,8 @@
 				const { count, index } = _parseNumber( cleaned, i );
 				i = index;
 
+				// A zero-count facing command must not change later pauses.
+				if ( count > 0 ) currentDir = faceDir;
 				_pushStep( steps, col, row, cmd + faceDir, count );
 
 				continue;
@@ -130,43 +135,34 @@
 
 
 	/**
-	 * Validates the syntax of a beepmini path string.
+	 * Validates the syntax of a beepmini path string without expanding its steps.
+	 * Uses the same case and whitespace normalization as parsing. Empty paths
+	 * return false, although parsing them produces an empty step array.
 	 *
 	 * @param {string} path - The path string to validate.
 	 * @returns {boolean} - True if the path syntax is valid, false otherwise.
 	 */
 	b8.Path.validPathSyntax = function( path ) {
 
-		// Define valid characters and starting letters as constants for easy modification
-		const VALID_CHARACTERS = 'UDLRFP'; // Valid movement and command letters
+		if ( typeof path !== 'string' ) return false;
 
-		if ( typeof path !== 'string' ) {
-			return false;
-		}
-
-		// Reject empty or whitespace-only strings
-		if ( path.trim().length === 0 ) {
-			return false;
-		}
-
-		// Check if the path contains only valid characters
-		if ( !new RegExp( `^[\\d\\s${VALID_CHARACTERS}]+$` ).test( path ) ) {
-			return false;
-		}
-
-		// Check if the path contains at least one letter from the valid character set
-		if ( !new RegExp( `[${VALID_CHARACTERS}]` ).test( path ) ) {
-			return false;
-		}
-
-		// Check if the path starts with one of the valid starting letters
-		if ( !new RegExp( `^[${VALID_CHARACTERS}]` ).test( path ) ) {
-			return false;
-		}
-
-		return true;
+		// Match complete commands, not merely a set of allowed characters.
+		// At least one command is required; F always needs a cardinal direction.
+		return /^(?:[UDLRP]\d*|F[UDLR]\d*)+$/.test( _normalizeCode( path ) );
 
 	};
+
+
+	/**
+	 * Normalize path commands consistently for parsing and syntax validation.
+	 * @param {string} code Path text already checked to be a string.
+	 * @returns {string} Uppercase commands with whitespace removed.
+	 */
+	function _normalizeCode( code ) {
+
+		return code.replace( /\s+/g, '' ).toUpperCase();
+
+	}
 
 
 	/**
