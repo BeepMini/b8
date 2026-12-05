@@ -107,6 +107,9 @@
 	 * @param {Function} isWalkable - A function that takes `col` and `row` coordinates and returns `true` if the cell is walkable.
 	 * @param {number} gridWidth - The width of the grid.
 	 * @param {number} gridHeight - The height of the grid.
+	 * Endpoints outside the grid return null, even when start equals goal.
+	 * In-grid endpoints remain usable when their tiles are occupied.
+	 *
 	 * @returns {Array<Object>|null} - The shortest path as an array of positions `{col, row}`, or `null` if no path is found.
 	 */
 	b8.AStar.pathfind = function( start, goal, isWalkable, gridWidth, gridHeight ) {
@@ -120,6 +123,15 @@
 		b8.Utilities.checkFunction( 'isWalkable', isWalkable );
 		b8.Utilities.checkInt( 'gridWidth', gridWidth );
 		b8.Utilities.checkInt( 'gridHeight', gridHeight );
+
+		// Check bounds before the arrival shortcut, so invalid endpoints never
+		// produce a route or invoke the caller's walkability callback.
+		if (
+			start.col < 0 || start.col >= gridWidth ||
+			start.row < 0 || start.row >= gridHeight ||
+			goal.col < 0 || goal.col >= gridWidth ||
+			goal.row < 0 || goal.row >= gridHeight
+		) return null;
 
 		// Already at the goal.
 		if ( start.col === goal.col && start.row === goal.row ) return [];
