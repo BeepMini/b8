@@ -989,10 +989,10 @@ const b8 = {};
   }
   const drawVfx = function(animation, x, y, startTime) {
     const font = b82.TextRenderer.curVfx_;
-    const frame = Math.abs(b82.Animation.frame(animation, startTime));
-    const direction = frame >= 0 ? 0 : 1;
+    const frame = b82.Animation.frame(animation, startTime);
+    const direction = frame < 0 ? 1 : 0;
     b82.TextRenderer.spr(
-      frame,
+      Math.abs(frame),
       x,
       y,
       font,
@@ -1002,29 +1002,32 @@ const b8 = {};
   };
   const drawVfxOutline = function(animation, x, y, startTime) {
     const font = b82.TextRenderer.curVfx_;
-    const frame = Math.abs(b82.Animation.frame(animation, startTime));
-    const direction = frame >= 0 ? 0 : 1;
+    const frame = b82.Animation.frame(animation, startTime);
+    const direction = frame < 0 ? 1 : 0;
     const currentFg = b82.Core.drawState.fgColor;
     const currentBg = b82.Core.drawState.bgColor;
-    b82.Core.setColor(currentBg, -1);
-    for (const dir of outlineDirections) {
+    try {
+      b82.Core.setColor(currentBg, -1);
+      for (const dir of outlineDirections) {
+        b82.TextRenderer.spr(
+          Math.abs(frame),
+          x + dir[0],
+          y + dir[1],
+          font,
+          direction || 0
+        );
+      }
+      b82.Core.setColor(currentFg, -1);
       b82.TextRenderer.spr(
-        frame,
-        x + dir[0],
-        y + dir[1],
+        Math.abs(frame),
+        x,
+        y,
         font,
         direction || 0
       );
+    } finally {
+      b82.Core.setColor(currentFg, currentBg);
     }
-    b82.Core.setColor(currentFg, -1);
-    b82.TextRenderer.spr(
-      frame,
-      x,
-      y,
-      font,
-      direction || 0
-    );
-    b82.Core.setColor(currentFg, currentBg);
     b82.Core.drawState.cursorCol++;
   };
   b82.Vfx.draw = function(animation, startTime, offsetCol = 0, offsetRow = 0) {
@@ -3651,14 +3654,14 @@ const b8 = {};
     b82.Utilities.checkNumber("startRow", startRow);
     b82.Utilities.checkNumber("startCol", startCol);
     b82.Utilities.checkString("initialDir", initialDir);
-    if (!"UDLR".includes(initialDir)) {
+    if (initialDir.length !== 1 || !"UDLR".includes(initialDir)) {
       b82.Utilities.fatal("Path.parseCode: initialDir must be one of U, D, L, R");
     }
     let col = startCol;
     let row = startRow;
     let currentDir = initialDir;
     const steps = [];
-    const cleaned = code.replace(/\s+/g, "").toUpperCase();
+    const cleaned = _normalizeCode(code);
     let i = 0;
     while (i < cleaned.length) {
       const cmd = cleaned[i];
@@ -3667,6 +3670,7 @@ const b8 = {};
         const { count, index } = _parseNumber(cleaned, i);
         i = index;
         for (let n = 0; n < count; n++) {
+          currentDir = cmd;
           col += movementMap[cmd].dx;
           row += movementMap[cmd].dy;
           _pushStep(steps, col, row, cmd);
@@ -3689,6 +3693,7 @@ const b8 = {};
         i++;
         const { count, index } = _parseNumber(cleaned, i);
         i = index;
+        if (count > 0) currentDir = faceDir;
         _pushStep(steps, col, row, cmd + faceDir, count);
         continue;
       }
@@ -3697,24 +3702,12 @@ const b8 = {};
     return steps;
   };
   b82.Path.validPathSyntax = function(path) {
-    const VALID_CHARACTERS = "UDLRFP";
-    if (typeof path !== "string") {
-      return false;
-    }
-    if (path.trim().length === 0) {
-      return false;
-    }
-    if (!new RegExp(`^[\\d\\s${VALID_CHARACTERS}]+$`).test(path)) {
-      return false;
-    }
-    if (!new RegExp(`[${VALID_CHARACTERS}]`).test(path)) {
-      return false;
-    }
-    if (!new RegExp(`^[${VALID_CHARACTERS}]`).test(path)) {
-      return false;
-    }
-    return true;
+    if (typeof path !== "string") return false;
+    return /^(?:[UDLRP]\d*|F[UDLR]\d*)+$/.test(_normalizeCode(path));
   };
+  function _normalizeCode(code) {
+    return code.replace(/\s+/g, "").toUpperCase();
+  }
   function _parseNumber(cleaned, i) {
     let numStr = "";
     while (i < cleaned.length && /[0-9]/.test(cleaned[i])) {
@@ -6570,6 +6563,7 @@ const b8 = {};
     b82.Utilities.checkFunction("isWalkable", isWalkable);
     b82.Utilities.checkInt("gridWidth", gridWidth);
     b82.Utilities.checkInt("gridHeight", gridHeight);
+    if (start.col < 0 || start.col >= gridWidth || start.row < 0 || start.row >= gridHeight || goal.col < 0 || goal.col >= gridWidth || goal.row < 0 || goal.row >= gridHeight) return null;
     if (start.col === goal.col && start.row === goal.row) return [];
     const openList = [];
     const closedList = /* @__PURE__ */ new Set();
