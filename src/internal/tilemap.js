@@ -892,7 +892,7 @@
 	 *
 	 * @param {Array} grid The grid array to create the tilemap from.
 	 * @param {Object} tilePattern The tile pattern object.
-	 * @param {Object} [defaultTilePattern=null] The default tile pattern to use for empty tiles.
+	 * @param {Array|Object|null} [defaultTilePattern=null] Tile array or object used for unmapped symbols.
 	 * @param {Array|null} [colourOverrides=null] Sparse rows of per-cell {fg, bg} overrides.
 	 * Tile patterns may supply colours (or colors), keyed by autotile mask. Each
 	 * entry accepts numeric or random-array fg/bg values. Null resets that
@@ -913,6 +913,9 @@
 		if ( null === defaultTilePattern ) {
 			defaultTilePattern = b8.Tilemap.getDefaultTile();
 		}
+		// Normalize once so both object and legacy array defaults can be copied.
+		defaultTilePattern = b8.Tilemap.normaliseTile( defaultTilePattern );
+		const defaultType = defaultTilePattern[ b8.Tilemap.MAP_AUTOTILE ]?.type;
 
 		const tilemap = [];
 

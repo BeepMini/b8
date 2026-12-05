@@ -20,7 +20,8 @@
 	 * - options.selBgColor - The background color of the selected choice. Defaults to the current foreground colour.
 	 * - options.selFgColor - The foreground color of the selected choice. Defaults to the current background colour.
 	 * - options.border - Whether to draw a border around the menu. Defaults to true.
-	 * - options.borderChar - The character to use for the border.
+	 * - options.borderChar - A border set index or custom border character object.
+	 * - options.borders - Explicit border characters or set index, overriding borderChar.
 	 * - options.center - Whether to center the menu horizontally and vertically.
 	 * - options.centerH - Whether to center the menu horizontally.
 	 * - options.centerV - Whether to center the menu vertically.
@@ -37,6 +38,9 @@
 		options = options || {};
 		b8.Utilities.checkArray( "choices", choices );
 		b8.Utilities.checkObject( "options", options );
+
+		// Remember only explicit overrides so named styles keep their own borders.
+		const customBorders = options.borders ?? options.borderChar;
 
 		options = Object.assign(
 			{
@@ -64,7 +68,8 @@
 
 		const promptSize = b8.TextRenderer.measure( options.prompt );
 		const prompt01 = options.prompt ? 1 : 0;
-		const border01 = options.borderChar ? 1 : 0;
+		// Border index zero is valid; reserve space according to the border option.
+		const border01 = options.border ? 1 : 0;
 		let choicesCols = 0;
 		const choicesRows = choices.length;
 
@@ -97,6 +102,7 @@
 				{
 					style: options.style,
 					fill: true,
+					borders: options.border ? customBorders : false,
 				}
 			);
 
@@ -104,7 +110,7 @@
 
 		if ( !options.style && options.border ) {
 
-			b8.TextRenderer.printBox( totalCols, totalRows, true, options.borderChar );
+			b8.TextRenderer.printBox( totalCols, totalRows, true, options.borders ?? options.borderChar );
 
 		}
 

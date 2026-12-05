@@ -177,6 +177,8 @@
 
 	/**
 	 * Clears the screen using the specified or current background color.
+	 * Inside withViewport, clears only its intersected clip and resets the local
+	 * cursor; the surrounding screen and caller's drawing state are preserved.
 	 *
 	 * @param {number} [bg=undefined] - Optional background color index.
 	 * If provided, uses this index to get the color from the config. If not
@@ -477,8 +479,7 @@
 	 * @param {number} heightRows - Height of the box in screen rows, including
 	 * the border.
 	 * @param {boolean} [fill=true] - If true, fill the interior with spaces.
-	 * @param {number} [borderChar=b8.CONFIG.BORDER_CHAR] - The first border-drawing character to
-	 * use.
+	 * @param {number|string|Object} [borderChar=b8.CONFIG.BORDER_CHAR] - Top-left border character/index, or custom NW/NE/SW/SE and H/V or N/S/E/W characters.
 	 * @returns {void}
 	 */
 	b8.printBox = function( widthCols, heightRows, fill = true, borderChar = b8.CONFIG.BORDER_CHAR ) {
@@ -489,7 +490,7 @@
 		b8.Utilities.checkNumber( "widthCols", widthCols );
 		b8.Utilities.checkNumber( "heightRows", heightRows );
 		b8.Utilities.checkBoolean( "fill", fill );
-		b8.Utilities.checkNumber( "borderChar", borderChar );
+		// The renderer validates either an integer border set or a custom object.
 
 		b8.TextRenderer.printBox( widthCols, heightRows, fill, borderChar );
 
@@ -915,6 +916,7 @@
 
 	/**
 	 * Restores the contents of the screen using an ImageData object.
+	 * Cannot be called inside withViewport because pixel replacement ignores clips.
 	 *
 	 * @param {ImageData} screenData - The ImageData object with the screen's
 	 * contents.

@@ -681,7 +681,7 @@
 	 * @param {number} width - The width of the box.
 	 * @param {number} height - The height of the box.
 	 * @param {boolean} [fill=true] - Whether to fill the box.
-	 * @param {number} [borderChar=b8.CONFIG.BORDER_CHAR] - The character to use for the border.
+	 * @param {number|Object} [borderChar=b8.CONFIG.BORDER_CHAR] - Top-left index of a 3x3 border set, or a drawBox border object.
 	 * @returns {void}
 	 */
 	b8.TextRenderer.printBox = function( width, height, fill = true, borderChar = b8.CONFIG.BORDER_CHAR ) {
@@ -689,9 +689,8 @@
 		b8.Utilities.checkNumber( "width", width );
 		b8.Utilities.checkNumber( "height", height );
 		b8.Utilities.checkBoolean( "fill", fill );
-		b8.Utilities.checkNumber( "borderChar", borderChar );
-
-		const borders = fromBorderChar_( borderChar );
+		// Custom objects already describe the individual corners and edges.
+		const borders = resolveBorders_( borderChar );
 
 		b8.TextRenderer.drawBox( width, height, fill, borders );
 
@@ -711,6 +710,10 @@
 	 * @param {number} [borders.SE] - The bottom-right corner character.
 	 * @param {number} [borders.V] - The vertical border character.
 	 * @param {number} [borders.H] - The horizontal border character.
+	 * @param {number|null} [borders.N] - Top edge character; null or omitted falls back to H.
+	 * @param {number|null} [borders.S] - Bottom edge character; null or omitted falls back to H.
+	 * @param {number|null} [borders.E] - Right edge character; null or omitted falls back to V.
+	 * @param {number|null} [borders.W] - Left edge character; null or omitted falls back to V.
 	 * @param {number} [fillChar=0] - Character used inside a filled box.
 	 * @param {Object} [options={}] - Independent colour inversion settings.
 	 * @param {boolean} [options.invertBorder=false] - Swap border foreground and background.
@@ -725,6 +728,7 @@
 		fillChar = 0,
 		options = {}
 	) {
+
 		const startCol = b8.Core.drawState.cursorCol;
 		const startRow = b8.Core.drawState.cursorRow;
 
@@ -736,6 +740,13 @@
 		const fillFg = options.invertFill ? oldBg : oldFg;
 		const fillBg = options.invertFill ? oldFg : oldBg;
 
+		// Resolve each edge once. Zero is a valid character, so only null or
+		// undefined should fall back to the shared horizontal/vertical tiles.
+		const north = borders.N ?? borders.H;
+		const south = borders.S ?? borders.H;
+		const east = borders.E ?? borders.V;
+		const west = borders.W ?? borders.V;
+
 		for ( let i = 0; i < height; i++ ) {
 			b8.Core.drawState.cursorCol = startCol;
 			b8.Core.drawState.cursorRow = startRow + i;
@@ -743,16 +754,16 @@
 			if ( i === 0 ) {
 				b8.color( borderFg, borderBg );
 				b8.TextRenderer.printChar( borders.NW );
-				b8.TextRenderer.printChar( borders.H, width - 2 );
+				b8.TextRenderer.printChar( north, width - 2 );
 				b8.TextRenderer.printChar( borders.NE );
 			} else if ( i === height - 1 ) {
 				b8.color( borderFg, borderBg );
 				b8.TextRenderer.printChar( borders.SW );
-				b8.TextRenderer.printChar( borders.H, width - 2 );
+				b8.TextRenderer.printChar( south, width - 2 );
 				b8.TextRenderer.printChar( borders.SE );
 			} else {
 				b8.color( borderFg, borderBg );
-				b8.TextRenderer.printChar( borders.V );
+				b8.TextRenderer.printChar( west );
 
 				if ( fill && width > 2 ) {
 					b8.color( fillFg, fillBg );
@@ -762,7 +773,7 @@
 				}
 
 				b8.color( borderFg, borderBg );
-				b8.TextRenderer.printChar( borders.V );
+				b8.TextRenderer.printChar( east );
 			}
 		}
 
@@ -781,7 +792,7 @@
 	 * @param {Object} [options={}] Rendering options.
 	 * @param {string} [options.style="plain"] Named style preset.
 	 * @param {boolean} [options.fill] Whether to fill the box interior.
-	 * @param {Object} [options.borders] Explicit border tiles.
+	 * @param {number|Object|false} [options.borders] Border set index, explicit border tiles, or false to omit borders.
 	 * @returns {void}
 	 */
 	b8.TextRenderer.printStyledBox = function( width, height, options = {} ) {
@@ -795,7 +806,8 @@
 		const invertBorder = options.invertBorder ?? style.invertBorder;
 		const invertFill = options.invertFill ?? style.invertFill;
 
-		if ( !borders ) {
+		// Zero is a valid 3x3 border seed; only false or missing means no border.
+		if ( borders === false || borders == null ) {
 			b8.TextRenderer.printRect( width, height, fillChar );
 			return;
 		}
@@ -804,7 +816,7 @@
 			width,
 			height,
 			fill,
-			borders,
+			resolveBorders_( borders ),
 			fillChar,
 			{
 				invertBorder,
@@ -924,48 +936,47 @@
 			return;
 		}
 
-		// Flippety flip the tiles.
-		if ( direction > 0 ) {
+		if ( direction > 0 ) b8.Core.offCtx.save();
+		try {
+			// Flip tiles using a temporary canvas transform.
+			if ( direction > 0 ) {
 
-			// Save the current state of the canvas context if flipping is needed.
-			b8.Core.offCtx.save();
+				// Determine whether to flip horizontally or vertically
+				const flipH = ( direction & 1 ) !== 0; // Check if bit 1 is set (horizontal flip)
+				const flipV = ( direction & 2 ) !== 0; // Check if bit 2 is set (vertical flip)
 
-			// Determine whether to flip horizontally or vertically
-			const flipH = ( direction & 1 ) !== 0; // Check if bit 1 is set (horizontal flip)
-			const flipV = ( direction & 2 ) !== 0; // Check if bit 2 is set (vertical flip)
+				// Adjust the origin based on flip direction
+				const translateX = flipH ? chrW : 0;
+				const translateY = flipV ? chrH : 0;
+				b8.Core.offCtx.translate( x + translateX, y + translateY );
 
-			// Adjust the origin based on flip direction
-			const translateX = flipH ? chrW : 0;
-			const translateY = flipV ? chrH : 0;
-			b8.Core.offCtx.translate( x + translateX, y + translateY );
+				// Apply scaling to flip the image
+				const scaleX = flipH ? -1 : 1;
+				const scaleY = flipV ? -1 : 1;
+				b8.Core.offCtx.scale( scaleX, scaleY );
 
-			// Apply scaling to flip the image
-			const scaleX = flipH ? -1 : 1;
-			const scaleY = flipV ? -1 : 1;
-			b8.Core.offCtx.scale( scaleX, scaleY );
+				// Reset x and y to 0 because the translate operation adjusts the positioning
+				x = 0;
+				y = 0;
 
-			// Reset x and y to 0 because the translate operation adjusts the positioning
-			x = 0;
-			y = 0;
+			}
 
-		}
+			// Multicolour fonts have one image and ignore the drawing colours.
+			const color = font.multicolor_ ? 0 : b8.Utilities.clamp( fgColor, 0, b8.CONFIG.COLORS.length - 1 );
+			const img = font.getImageForColor( color );
 
-		// Multicolour fonts have one image and ignore the drawing colours.
-		const color = font.multicolor_ ? 0 : b8.Utilities.clamp( fgColor, 0, b8.CONFIG.COLORS.length - 1 );
-		const img = font.getImageForColor( color );
-
-		b8.Core.offCtx.drawImage(
-			img,
-			fontCol * chrW,
-			fontRow * chrH,
-			chrW, chrH,
-			x, y,
-			chrW, chrH
-		);
-
-		// Restore the canvas context if flipping was needed.
-		if ( direction > 0 ) {
-			b8.Core.offCtx.restore();
+			b8.Core.offCtx.drawImage(
+				img,
+				fontCol * chrW,
+				fontRow * chrH,
+				chrW, chrH,
+				x, y,
+				chrW, chrH
+			);
+		} finally {
+			// Balance the sprite save even if image lookup or drawing fails; an
+			// enclosing viewport must restore its own state, not this sprite's.
+			if ( direction > 0 ) b8.Core.offCtx.restore();
 		}
 
 		b8.Renderer.markDirty();
@@ -1088,6 +1099,24 @@
 
 
 	/**
+	 * Resolve a border index or custom object through the same validation path.
+	 * Objects retain N/S/E/W overrides and H/V fallbacks handled by drawBox.
+	 *
+	 * @param {number|Object} border Border set index or explicit character definition.
+	 * @returns {Object} Border characters for drawBox.
+	 */
+	function resolveBorders_( border ) {
+		if ( typeof border === 'number' ) {
+			b8.Utilities.checkInt( 'border', border );
+			return fromBorderChar_( border );
+		}
+		b8.Utilities.checkObject( 'border', border );
+		b8.Utilities.assert( !Array.isArray( border ), 'Border definitions must be objects, not arrays.' );
+		return border;
+	}
+
+
+	/**
 	 * Builds a border definition from the top-left tile of a 3x3 box set.
 	 *
 	 * Layout:
@@ -1136,7 +1165,7 @@
 			invertFill: !!style.invertFill,
 			borders: style.borders ?? (
 				style.borderChar != null
-					? fromBorderChar_( style.borderChar )
+					? resolveBorders_( style.borderChar )
 					: null
 			),
 		};
