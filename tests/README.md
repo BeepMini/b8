@@ -26,6 +26,9 @@ node --test --watch tests/*.test.js
 | `recorder.test.js` | Recorder timing, frame sources, completion/download handling, keyboard toggles, and capture failure recovery. |
 | `core-lifecycle.test.js` | Real frame-loop accumulation, capped updates, input/particle updates, stop/restart, scene switches during updates, and async bookkeeping. |
 | `canvas-pixels.test.js` | Optional native canvas checks for all five drawing paths, nested clipping, HUD-safe clearing, error restoration, caller paths, and sprite transparency. |
+| `collision.test.js` | Directional mask composition, tilemap blocking flags during conversion and edits, and autotile connectivity independent of blocking. |
+| `animation.test.js` | Exact frame boundaries, fractional speed and long elapsed times, looping/completion, atomic actor registration, sparse/invalid frames, unusual names, mirroring, explicit starts, tile offsets, delayed effects, outline placement, and error cleanup. |
+| `pathfinding.test.js` | A* routes compared with breadth-first distances across 512 maps and larger mazes, reverse routes, changing obstacles, occupied endpoints, thin maps, unreachable goals, boundary handling, argument validation, movement counts, pauses, facing, and syntax consistency. |
 
 The input tests also exercise mobile prompts, cancellation, failures, and wrapped
 desktop editing. Tilemap tests compare 720 successive edits against complete map
@@ -70,7 +73,14 @@ ordinary failures and does not fail the command solely because a TODO fails.
 An exit code of zero therefore means **no unexpected failures**, not that every
 known defect has been fixed. Check the `todo` total as well as `pass` and `fail`.
 
-There are currently no outstanding TODO regressions. Desktop text entry restores
+There are currently no outstanding TODO regressions. Path pauses retain the
+latest direction, zero-count commands leave it unchanged, and initial directions
+must contain exactly one cardinal letter. Syntax validation matches complete
+commands using the same case and whitespace normalization as parsing. A* returns
+`null` for endpoints outside the grid, including identical invalid endpoints.
+VFX mirroring and outline colour cleanup also have ordinary regression tests.
+
+Desktop text entry restores
 the previous cursor visibility on completion or failure. Canceling a mobile prompt
 returns an empty string and releases the input capture context.
 
