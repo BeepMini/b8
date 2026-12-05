@@ -42,6 +42,8 @@
 	let running = false;
 	// The ID of the current requestAnimationFrame.
 	let animationFrameId = null;
+	// Invalidates an executing frame when callbacks stop or replace its loop.
+	let frameGeneration = 0;
 	// Scope depth also guards operations that bypass the canvas clipping region.
 	let viewportDepth = 0;
 
@@ -469,6 +471,8 @@
 	 *
 	 * This function calls the update phase as many times as needed
 	 * (capped to prevent spiraling) and then calls the render phase.
+	 * Stopping or replacing the loop in a callback ends this frame immediately,
+	 * leaving any replacement loop responsible for its own updates and scheduling.
 	 *
 	 * @returns {void}
 	 */
@@ -476,6 +480,9 @@
 
 		// Stop if not running.
 		if ( !running ) return;
+		const generation = frameGeneration;
+		// This request is executing now; only future requests need cancellation.
+		animationFrameId = null;
 
 		// Get current time and compute delta (in seconds).
 		const now = b8.Core.getNow();
@@ -508,6 +515,8 @@
 			if ( updateHandler ) {
 				updateHandler( targetDt );
 			}
+			// User callbacks may stop the loop or switch scenes.
+			if ( !_isCurrentFrame( generation ) ) return;
 			if ( b8.Input && typeof b8.Input.onEndFrame === 'function' ) {
 				b8.Input.onEndFrame();
 			}
@@ -517,27 +526,46 @@
 		// Retain the fractional remainder for accurate timing.
 		timeToNextFrame %= targetDt;
 
-		// if pending async then skip render.
+		// Draw the game before presenting the canvas.
 		if ( renderHandler ) {
 			renderHandler();
 		}
+		if ( !_isCurrentFrame( generation ) ) return;
 
 		b8.Renderer.render();
 
-		animationFrameId = window.requestAnimationFrame( b8.Core.doFrame );
+		if ( _isCurrentFrame( generation ) ) {
+			animationFrameId = window.requestAnimationFrame( b8.Core.doFrame );
+		}
 
 	};
 
 
 	/**
+	 * Check whether an executing frame still belongs to the active loop.
+	 * A replacement loop may be running while the old frame is already obsolete.
+	 *
+	 * @param {number} generation The loop generation captured when the frame began.
+	 * @returns {boolean} Whether this frame may continue processing.
+	 */
+	function _isCurrentFrame( generation ) {
+
+		return running && generation === frameGeneration;
+
+	}
+
+
+	/**
 	 * Stop the game loop.
+	 * Queued frames are canceled and an executing frame exits after its callback.
 	 *
 	 * @returns {void}
 	 */
 	b8.Core.stopFrame = function() {
 
 		running = false;
-		if ( animationFrameId ) {
+		frameGeneration++;
+		if ( animationFrameId !== null ) {
 			window.cancelAnimationFrame( animationFrameId );
 			animationFrameId = null;
 		}

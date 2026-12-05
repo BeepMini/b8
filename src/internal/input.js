@@ -660,6 +660,8 @@
 	 * readLine runs inside a capture context so that gameplay input is fully suspended while typing.
 	 * Desktop text uses original browser key values to preserve case and symbols;
 	 * gameplay and other async readers retain their usual key aliases.
+	 * Canceling the mobile prompt returns an empty string. Desktop cursor visibility
+	 * is restored to its previous value on both completion and failure.
 	 *
 	 * @param {string} [prompt='Enter text:'] Prompt text to display.
 	 * @param {string} [initString=''] Initial input value.
@@ -707,6 +709,7 @@
 
 	/**
 	 * Handles text input on desktop devices by capturing key presses.
+	 * Always restores cursor visibility, including when reading or drawing throws.
 	 *
 	 * @param {string} initString The initial string to display.
 	 * @param {number} maxLen The maximum length of the string to read.
@@ -726,77 +729,82 @@
 		const cursorWasVisible = b8.Core.drawState.cursorVisible;
 		b8.CursorRenderer.setCursorVisible( true );
 
-		// Loop until the user presses Enter.
-		while ( true ) {
+		try {
+			// Loop until the user presses Enter.
+			while ( true ) {
 
-			b8.Core.setCursorLocation( curCol, curRow );
-			b8.TextRenderer.print( curStrings[ curPos ] || "" );
-			const keys = await b8.Input.readKeyAsync();
+				b8.Core.setCursorLocation( curCol, curRow );
+				b8.TextRenderer.print( curStrings[ curPos ] || "" );
+				const keys = await b8.Input.readKeyAsync();
 
-			for ( const key of keys ) {
+				for ( const key of keys ) {
 
-				if ( key === "Backspace" ) {
+					if ( key === "Backspace" ) {
 
-					// Handle backspace: remove the last character.
-					if ( curStrings[ curPos ].length === 0 ) {
-						if ( curPos === 0 ) {
-							continue;
+						// Handle backspace: remove the last character.
+						if ( curStrings[ curPos ].length === 0 ) {
+							if ( curPos === 0 ) {
+								continue;
+							}
+							curPos--;
+							curRow--;
 						}
-						curPos--;
-						curRow--;
-					}
 
-					// If the current string has at least one character it removes the last character.
-					// If the string is empty it leaves it unchanged.
-					curStrings[ curPos ] = curStrings[ curPos ].length > 0 ? curStrings[ curPos ].substring( 0, curStrings[ curPos ].length - 1 ) : curStrings[ curPos ];
-					// Position the flashing cursor and then print a space to remove the last character.
-					b8.Core.setCursorLocation( curCol + b8.TextRenderer.measure( curStrings[ curPos ] ).cols, curRow );
-					b8.TextRenderer.print( " " );
+						// If the current string has at least one character it removes the last character.
+						// If the string is empty it leaves it unchanged.
+						curStrings[ curPos ] = curStrings[ curPos ].length > 0 ? curStrings[ curPos ].substring( 0, curStrings[ curPos ].length - 1 ) : curStrings[ curPos ];
+						// Position the flashing cursor and then print a space to remove the last character.
+						b8.Core.setCursorLocation( curCol + b8.TextRenderer.measure( curStrings[ curPos ] ).cols, curRow );
+						b8.TextRenderer.print( " " );
 
-					b8.Sfx.play( b8.CONFIG.SFX.TYPING );
+						b8.Sfx.play( b8.CONFIG.SFX.TYPING );
 
-				} else if ( key === "Enter" ) {
+					} else if ( key === "Enter" ) {
 
-					// Handle enter: submit the text.
-					b8.CursorRenderer.setCursorVisible( cursorWasVisible );
+						// Handle enter: submit the text.
 
-					b8.Sfx.play( b8.CONFIG.SFX.TYPING );
+						b8.Sfx.play( b8.CONFIG.SFX.TYPING );
 
-					return curStrings.join( "" );
+						return curStrings.join( "" );
 
-				} else if ( key.length === 1 ) {
+					} else if ( key.length === 1 ) {
 
-					// Handle regular character input.
-					if ( curStrings.join( "" ).length < maxLen || maxLen === -1 ) {
-						curStrings[ curPos ] += key;
+						// Handle regular character input.
+						if ( curStrings.join( "" ).length < maxLen || maxLen === -1 ) {
+							curStrings[ curPos ] += key;
 
-						// Word wrap.
-						// Check if maxWidth is set and the current string has reached/exceeded it
-						if ( maxWidth !== -1 && curStrings[ curPos ].length >= maxWidth ) {
-							// Print the last character of the current string (to visually fill the slot)
-							b8.TextRenderer.print( curStrings[ curPos ].charAt( curStrings[ curPos ].length - 1 ) );
-							// Reset the column to the starting column for the next line
-							curCol = startCol;
-							// Move to the next string position (start a new line)
-							curPos++;
-							// Initialize the new line as an empty string
-							curStrings[ curPos ] = "";
-							// Move the row down for the new line
-							curRow++;
+							// Word wrap.
+							// Check if maxWidth is set and the current string has reached/exceeded it
+							if ( maxWidth !== -1 && curStrings[ curPos ].length >= maxWidth ) {
+								// Print the last character of the current string (to visually fill the slot)
+								b8.TextRenderer.print( curStrings[ curPos ].charAt( curStrings[ curPos ].length - 1 ) );
+								// Reset the column to the starting column for the next line
+								curCol = startCol;
+								// Move to the next string position (start a new line)
+								curPos++;
+								// Initialize the new line as an empty string
+								curStrings[ curPos ] = "";
+								// Move the row down for the new line
+								curRow++;
+							}
 						}
-					}
 
-					b8.Sfx.play( b8.CONFIG.SFX.TYPING );
+						b8.Sfx.play( b8.CONFIG.SFX.TYPING );
+
+					}
 
 				}
-
 			}
+		} finally {
+			// Release temporary cursor state even when input rejects or drawing fails.
+			b8.CursorRenderer.setCursorVisible( cursorWasVisible );
 		}
 	}
 
 
 	/**
 	 * Helper function to show a prompt dialog on mobile devices.
+	 * Cancel returns an empty string immediately; empty submitted values retry.
 	 * This is used because mobile devices don't have a physical keyboard.
 	 *
 	 * @param {string} [promptString='Enter text:'] The prompt to display.
@@ -821,6 +829,9 @@
 
 			// Show the prompt and get the input.
 			textInput = prompt( promptString, initString );
+
+			// Cancel is a normal completion, not a string to trim or retry.
+			if ( textInput === null ) return "";
 
 			// Trim whitespace from start and end.
 			textInput = textInput.trim();
