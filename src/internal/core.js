@@ -42,6 +42,8 @@
 	let running = false;
 	// The ID of the current requestAnimationFrame.
 	let animationFrameId = null;
+	// Scope depth also guards operations that bypass the canvas clipping region.
+	let viewportDepth = 0;
 
 
 	/**
@@ -540,7 +542,73 @@
 
 
 	/**
+	 * Run synchronous drawing inside a logical-pixel clip and optional translation.
+	 * The clip is captured in the incoming coordinate system before translation.
+	 * Canvas clips intersect naturally, so nested viewports cannot escape a parent.
+	 * Pixels drawn remain on the screen, but canvas state, cursor, colours, and
+	 * selected drawing fonts are restored even if the callback throws.
+	 *
+	 * @param {number} x Clip left edge before this viewport's translation.
+	 * @param {number} y Clip top edge before this viewport's translation.
+	 * @param {number} width Nonnegative clip width in logical pixels.
+	 * @param {number} height Nonnegative clip height in logical pixels.
+	 * @param {Function} draw Synchronous callback. Async functions and promises are unsupported.
+	 * @param {number} [offsetX=0] Horizontal translation relative to the incoming transform.
+	 * @param {number} [offsetY=0] Vertical translation relative to the incoming transform.
+	 * @returns {*} Callback result, or undefined for a zero-sized viewport (callback skipped).
+	 */
+	b8.Core.withViewport = function( x, y, width, height, draw, offsetX = 0, offsetY = 0 ) {
+		b8.Utilities.checkNumber( 'x', x );
+		b8.Utilities.checkNumber( 'y', y );
+		b8.Utilities.checkNumber( 'width', width, 0 );
+		b8.Utilities.checkNumber( 'height', height, 0 );
+		b8.Utilities.checkNumber( 'offsetX', offsetX );
+		b8.Utilities.checkNumber( 'offsetY', offsetY );
+		b8.Utilities.checkFunction( 'draw', draw );
+		b8.Utilities.assert( Object.prototype.toString.call( draw ) !== '[object AsyncFunction]',
+			'Viewport drawing must be synchronous; async callbacks are unsupported.' );
+		if ( width === 0 || height === 0 ) return;
+
+		const ctx = b8.Core.offCtx;
+		const state = { ...b8.Core.drawState };
+		const text = b8.TextRenderer;
+		const fonts = {
+			curFont_: text.curFont_, curTiles_: text.curTiles_,
+			curActors_: text.curActors_, curVfx_: text.curVfx_
+		};
+		// A separate path avoids replacing the caller's current canvas path,
+		// which save()/restore() do not preserve.
+		const clip = new Path2D();
+		clip.rect( x, y, width, height );
+		ctx.save();
+		viewportDepth++;
+		try {
+			ctx.clip( clip );
+			ctx.translate( offsetX, offsetY );
+			const result = draw();
+			b8.Utilities.assert( !result || typeof result.then !== 'function',
+				'Viewport drawing must be synchronous; promise results are unsupported.' );
+			return result;
+		} finally {
+			ctx.restore();
+			viewportDepth--;
+			const visible = b8.Core.drawState.cursorVisible;
+			Object.assign( b8.Core.drawState, state );
+			Object.assign( text, fonts );
+			// Restore visibility through its setter so its blink timer is restored too.
+			// Do this after the other state so any cursor repaint uses parent settings.
+			if ( visible !== state.cursorVisible ) {
+				b8.Core.drawState.cursorVisible = visible;
+				b8.CursorRenderer.setCursorVisible( state.cursorVisible );
+			}
+		}
+	};
+
+
+	/**
 	 * Clears the screen and resets the cursor to the top-left corner.
+	 * Inside a viewport, fills only the active clip regardless of drawing offsets.
+	 * Cursor changes made here are restored when the viewport callback finishes.
 	 *
 	 * It will optionally also set the background colour. By default it uses the
 	 * specified background but you can override this yourself.
@@ -555,8 +623,17 @@
 
 		b8.Utilities.checkNumber( "bgColor", bgColor );
 
-		b8.Core.offCtx.fillStyle = b8.Core.getColorHex( bgColor );
-		b8.Core.offCtx.fillRect( 0, 0, b8.Core.offCanvas.width, b8.Core.offCanvas.height );
+		const ctx = b8.Core.offCtx;
+		// Clear in canvas coordinates so even a large or negative drawing offset
+		// cannot leave part of the clip uncleared. resetTransform preserves clips.
+		ctx.save();
+		try {
+			if ( viewportDepth > 0 ) ctx.resetTransform();
+			ctx.fillStyle = b8.Core.getColorHex( bgColor );
+			ctx.fillRect( 0, 0, b8.Core.offCanvas.width, b8.Core.offCanvas.height );
+		} finally {
+			ctx.restore();
+		}
 
 		b8.Core.setCursorLocation( 0, 0 );
 		b8.Renderer.markDirty();
@@ -973,6 +1050,9 @@
 	 */
 	b8.Core.restoreScreen = function( screenData ) {
 
+		// putImageData ignores transforms and clips, so it cannot safely restore
+		// a full-screen snapshot while a drawing viewport is active.
+		b8.Utilities.assert( viewportDepth === 0, 'restoreScreen cannot be used inside a viewport.' );
 		b8.Utilities.checkInstanceOf( "screenData", screenData, ImageData );
 		b8.Core.offCtx.putImageData( screenData, 0, 0 );
 

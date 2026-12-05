@@ -140,6 +140,42 @@
 
 
 	/**
+	 * Draw synchronously inside a viewport at the current locate() position.
+	 * Width/height use tiles like printBox; offsets use logical canvas pixels.
+	 * The clip is positioned before adding the offset, relative to the parent
+	 * transform. Nested clips intersect; omitted offsets are zero. A zero width
+	 * or height skips drawing. The cursor, colours, fonts and canvas state are
+	 * restored on exit, including errors. Async callbacks are unsupported: never
+	 * await, schedule deferred drawing, or return a promise from draw.
+	 * cls() fills only the active clip and temporarily resets the local cursor.
+	 * restoreScreen() is rejected here because it bypasses canvas clipping.
+	 *
+	 * @param {number} widthCols Nonnegative viewport width in tiles.
+	 * @param {number} heightRows Nonnegative viewport height in tiles.
+	 * @param {Function} draw Synchronous drawing callback.
+	 * @param {Object} [options={}] Optional drawing translation, independent of the clip.
+	 * @param {number} [options.offsetX=0] Additional horizontal offset in logical pixels.
+	 * @param {number} [options.offsetY=0] Additional vertical offset in logical pixels.
+	 * @returns {*} Callback result, or undefined when the viewport is empty.
+	 */
+	b8.withViewport = function( widthCols, heightRows, draw, options = {} ) {
+		b8.Core.preflight( 'b8.withViewport' );
+		b8.Utilities.checkNumber( 'widthCols', widthCols, 0 );
+		b8.Utilities.checkNumber( 'heightRows', heightRows, 0 );
+		b8.Utilities.checkObject( 'options', options );
+		return b8.Core.withViewport(
+			b8.Core.drawState.cursorCol * b8.CONFIG.CHR_WIDTH,
+			b8.Core.drawState.cursorRow * b8.CONFIG.CHR_HEIGHT,
+			widthCols * b8.CONFIG.CHR_WIDTH,
+			heightRows * b8.CONFIG.CHR_HEIGHT,
+			draw,
+			options.offsetX === undefined ? 0 : options.offsetX,
+			options.offsetY === undefined ? 0 : options.offsetY
+		);
+	};
+
+
+	/**
 	 * Clears the screen using the specified or current background color.
 	 *
 	 * @param {number} [bg=undefined] - Optional background color index.
