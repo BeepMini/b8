@@ -72,6 +72,7 @@
 
 	/**
 	 * Draw Vfx at a specific position.
+	 * Negative animation frame indices mirror their glyph horizontally.
 	 *
 	 * @param {Object} animation The animation to draw.
 	 * @param {number} x The x position to draw the Vfx.
@@ -82,11 +83,12 @@
 	const drawVfx = function( animation, x, y, startTime ) {
 
 		const font = b8.TextRenderer.curVfx_;
-		const frame = Math.abs( b8.Animation.frame( animation, startTime ) );
-		const direction = frame >= 0 ? 0 : 1;
+		// Preserve the sign until mirroring is determined, just as actor frames do.
+		const frame = b8.Animation.frame( animation, startTime );
+		const direction = frame < 0 ? 1 : 0;
 
 		b8.TextRenderer.spr(
-			frame,
+			Math.abs( frame ),
 			x, y,
 			font,
 			direction || 0
@@ -99,6 +101,8 @@
 
 	/**
 	 * Draw Vfx at a specific position with an outline.
+	 * Negative frames mirror both the main sprite and its outline.
+	 * Temporary colours are restored even when sprite drawing throws.
 	 * The outline uses the specified background color for the border.
 	 * The Vfx will have a transparent background with the border in the background colour.
 	 *
@@ -111,35 +115,40 @@
 	const drawVfxOutline = function( animation, x, y, startTime ) {
 
 		const font = b8.TextRenderer.curVfx_;
-		const frame = Math.abs( b8.Animation.frame( animation, startTime ) );
-		const direction = frame >= 0 ? 0 : 1;
+		// Preserve the sign until mirroring is determined, just as actor frames do.
+		const frame = b8.Animation.frame( animation, startTime );
+		const direction = frame < 0 ? 1 : 0;
 
 		const currentFg = b8.Core.drawState.fgColor;
 		const currentBg = b8.Core.drawState.bgColor;
 
-		// Set outline color to background color.
-		b8.Core.setColor( currentBg, -1 );
+		try {
+			// Set outline color to background color.
+			b8.Core.setColor( currentBg, -1 );
 
-		for ( const dir of outlineDirections ) {
+			for ( const dir of outlineDirections ) {
+				b8.TextRenderer.spr(
+					Math.abs( frame ),
+					x + dir[ 0 ], y + dir[ 1 ],
+					font,
+					direction || 0
+				);
+			}
+
+			// Reset color to foreground color and draw main Vfx.
+			b8.Core.setColor( currentFg, -1 );
+
 			b8.TextRenderer.spr(
-				frame,
-				x + dir[ 0 ], y + dir[ 1 ],
+				Math.abs( frame ),
+				x, y,
 				font,
 				direction || 0
 			);
+
+		} finally {
+			// A failed outline or foreground draw must not affect later drawing.
+			b8.Core.setColor( currentFg, currentBg );
 		}
-
-		// Reset color to foreground color and draw main Vfx.
-		b8.Core.setColor( currentFg, -1 );
-
-		b8.TextRenderer.spr(
-			frame,
-			x, y,
-			font,
-			direction || 0
-		);
-
-		b8.Core.setColor( currentFg, currentBg );
 
 		b8.Core.drawState.cursorCol++;
 
