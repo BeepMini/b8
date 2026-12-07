@@ -1,13 +1,203 @@
 /**
- * @file Record native-resolution game GIFs with gif.js. Loading this plugin
- * enables the 9 key; load gif.js separately and host its worker on your origin.
+ * @file Record native-resolution game GIFs with gifenc. Loading this plugin
+ * enables the 9 key and creates a worker that encodes frames during recording.
  */
 ( function( b8 ) {
 
-	let encoder = null;
+	/**
+	 * Target recording rate in frames per second. Change this to tune capture speed.
+	 * Actual capture can be slower if the worker is busy or the tab is throttled.
+	 *
+	 * @type {number}
+	 */
+	const RECORDING_FPS = 15;
+
+	// Convert the frame rate to milliseconds for capture timers and GIF durations.
+	const frameInterval = 1000 / RECORDING_FPS;
+
+	// Active encoder worker and the temporary Blob URL containing its source.
+	let worker = null;
+	let workerUrl = null;
+
+	// Only capture when the worker has acknowledged its previous task.
+	let ready = false;
+
+	// Monotonic timestamp in milliseconds of the last submitted frame; null before capture.
+	let lastCaptureTime = null;
+
+	// Native canvas dimensions, fixed for the duration of one recording.
+	let width = 0;
+	let height = 0;
+
+	// Capture interval ID; null while loading the library or after capture stops.
 	let timer = null;
+
+	// Prevent new recordings while the worker flushes and returns the finished GIF.
 	let encoding = false;
-	let workerScript = 'gif.worker.js';
+
+	// The worker imports this CommonJS bundle independently of scripts on the page.
+	let libraryUrl = 'https://cdn.jsdelivr.net/npm/gifenc@1.0.3/dist/gifenc.js';
+
+
+	/**
+	 * Worker entry point, serialized into a Blob so no separate worker file is needed.
+	 * Keep all dependencies inside this function: workers cannot access page globals.
+	 *
+	 * @returns {void}
+	 */
+	function recorderWorker() {
+
+		// Only compressed GIF output grows with recording length.
+		let gif = null;
+
+		// Library exports loaded into this worker's own global scope.
+		let api = null;
+
+		// Keep one indexed frame until its duration is known from the next message.
+		let pending = null;
+
+		// Track ideal and written milliseconds separately to avoid GIF rounding drift.
+		let totalDuration = 0;
+		let writtenDuration = 0;
+
+
+		/**
+		 * Encode the previous indexed frame before retaining another.
+		 *
+		 * @param {number} delay - Frame duration in milliseconds.
+		 * @returns {void}
+		 */
+		function writePending( delay ) {
+
+			if ( pending ) {
+
+				// GIF stores hundredths of a second. Round cumulative duration so
+				// 15 fps alternates 60/70 ms delays instead of drifting to 14.3 fps.
+				totalDuration += delay;
+				const roundedDuration = Math.round( totalDuration / 10 ) * 10;
+				const frameDelay = roundedDuration - writtenDuration;
+				writtenDuration = roundedDuration;
+
+				gif.writeFrame(
+					pending.index,
+					pending.width,
+					pending.height,
+					{
+						palette: pending.palette,
+						delay: frameDelay,
+						repeat: 0
+					}
+				);
+
+			}
+
+		}
+
+
+		/**
+		 * Handle ordered initialization, frame and finish messages from the page.
+		 * Frame messages contain transferred RGBA buffers, native dimensions, and
+		 * the previous frame's duration in milliseconds. Finish supplies the last
+		 * duration. Replies acknowledge readiness, return GIF bytes, or report errors.
+		 *
+		 * @param {MessageEvent} event - Message containing recording data or control.
+		 * @returns {void}
+		 */
+		self.onmessage = function( event ) {
+
+			const message = event.data;
+
+			try {
+
+				if ( message.type === 'init' ) {
+
+					// The pinned dist/gifenc.js is CommonJS. Supply its exports object
+					// locally in the worker rather than requiring a page-side bundler.
+					self.module = { exports: {} };
+					self.exports = self.module.exports;
+
+					importScripts( message.libraryUrl );
+
+					api = self.module.exports;
+					gif = api.GIFEncoder();
+
+					self.postMessage( { type: 'ready' } );
+
+				} else if ( message.type === 'frame' ) {
+
+					writePending( message.delay );
+
+					// Quantize each frame independently so new scenes and CRT shading
+					// can introduce colours absent from the first frame's palette.
+					const rgba = new Uint8Array( message.buffer );
+					const palette = api.quantize( rgba, 256 );
+
+					pending = {
+						index: api.applyPalette( rgba, palette ),
+						palette,
+						width: message.width,
+						height: message.height
+					};
+
+					// The raw RGBA data is not retained after this handler returns.
+					self.postMessage( { type: 'ready' } );
+
+				} else if ( message.type === 'finish' ) {
+
+					writePending( message.delay );
+					pending = null;
+
+					gif.finish();
+
+					// Transfer the completed output instead of copying its buffer.
+					const bytes = gif.bytesView();
+					self.postMessage( { type: 'finished', bytes }, [ bytes.buffer ] );
+					self.close();
+
+				}
+
+			} catch ( error ) {
+
+				self.postMessage( { type: 'error', message: error.message } );
+				self.close();
+
+			}
+
+		};
+
+	}
+
+
+	/**
+	 * Release worker resources after completion or failure.
+	 * Terminates pending encoding and returns the recorder to its idle state.
+	 *
+	 * @returns {void}
+	 */
+	function cleanup() {
+
+		clearInterval( timer );
+		timer = null;
+
+		if ( worker ) {
+
+			worker.terminate();
+
+		}
+
+		if ( workerUrl ) {
+
+			URL.revokeObjectURL( workerUrl );
+
+		}
+
+		worker = null;
+		workerUrl = null;
+		ready = false;
+		encoding = false;
+		lastCaptureTime = null;
+
+	}
 
 
 	/**
@@ -18,25 +208,16 @@
 	 */
 	function fail( error ) {
 
-		clearInterval( timer );
-		timer = null;
-
-		const failedEncoder = encoder;
-		encoder = null;
-		encoding = false;
-		if ( failedEncoder && failedEncoder.running ) {
-
-			failedEncoder.abort();
-
-		}
-
+		cleanup();
 		console.error( '[b8.Recorder]', error );
 
 	}
 
 
 	/**
-	 * Copy a frame immediately so later game drawing cannot change saved pixels.
+	 * Snapshot native canvas pixels and transfer ownership to the encoder worker.
+	 * Skips capture while busy. Monotonic timestamps preserve elapsed time even
+	 * when capture timers are delayed or skipped entirely by the browser.
 	 *
 	 * @returns {void}
 	 */
@@ -44,9 +225,14 @@
 
 		try {
 
-			// ImageData also works with the engine's OffscreenCanvas, which gif.js
-			// does not recognize as an HTML canvas or a regular 2D context.
-			const { width, height } = encoder.options;
+			// Never queue raw frames while the worker is busy. The next successful
+			// capture measures the entire gap, extending the preceding frame.
+			if ( !ready ) {
+
+				return;
+
+			}
+
 			let context = b8.Core.offCtx;
 
 			if ( b8.CONFIG.CRT_ENABLE && b8.Core.realCtx ) {
@@ -58,8 +244,24 @@
 
 			}
 
+			const captureTime = performance.now();
+			const delay = lastCaptureTime === null ? 0 : captureTime - lastCaptureTime;
 			const pixels = context.getImageData( 0, 0, width, height );
-			encoder.addFrame( pixels, { delay: 100 } );
+			ready = false;
+
+			// Transferring detaches this buffer on the page; do not reuse pixels.data.
+			worker.postMessage(
+				{
+					type: 'frame',
+					buffer: pixels.data.buffer,
+					width,
+					height,
+					delay
+				},
+				[ pixels.data.buffer ]
+			);
+
+			lastCaptureTime = captureTime;
 
 		} catch ( error ) {
 
@@ -73,13 +275,12 @@
 	/**
 	 * Download the completed animation and release its temporary object URL.
 	 *
-	 * @param {Blob} blob - Encoded GIF returned by gif.js.
+	 * @param {Blob} blob - Encoded GIF returned by the worker.
 	 * @returns {void}
 	 */
 	function save( blob ) {
 
-		encoder = null;
-		encoding = false;
+		cleanup();
 
 		const url = URL.createObjectURL( blob );
 		const link = document.createElement( 'a' );
@@ -97,30 +298,35 @@
 
 	}
 
+
+	// Public controls. Loading the plugin also installs the keyboard shortcut below.
 	b8.Recorder = {
 
 
 		/**
-		 * Configure the same-origin gif.js worker URL before recording.
+		 * Configure the gifenc CommonJS bundle loaded inside the worker.
+		 * Relative URLs resolve against the page; changes affect the next recording.
 		 *
-		 * @param {string} url - URL of the separately hosted gif.worker.js file.
+		 * @param {string} url - Library URL; defaults to gifenc 1.0.3 on jsDelivr.
 		 * @returns {void}
 		 */
-		setWorkerScript( url ) {
+		setLibraryUrl( url ) {
 
-			workerScript = url;
+			libraryUrl = new URL( url, document.baseURI ).href;
 
 		},
 
 
 		/**
-		 * Start capturing at 10 fps, including one immediate frame.
+		 * Start the worker, then capture at RECORDING_FPS once its library is ready.
+		 * Returns before loading completes. Asynchronous errors are logged and reset
+		 * the recorder so another attempt can be made. No frames queue while busy.
 		 *
 		 * @returns {boolean} Whether recording started; false while busy or unready.
 		 */
 		start() {
 
-			if ( encoder || encoding || !b8.Core.offCanvas ) {
+			if ( worker || !b8.Core.offCanvas ) {
 
 				return false;
 
@@ -128,43 +334,64 @@
 
 			try {
 
-				if ( typeof GIF === 'undefined' ) {
+				width = b8.Core.offCanvas.width;
+				height = b8.Core.offCanvas.height;
+				lastCaptureTime = null;
 
-					throw new Error( 'Load gif.js before recording.' );
+				// Serialize the self-contained worker to keep deployment to one file.
+				workerUrl = URL.createObjectURL( new Blob(
+					[ `(${recorderWorker.toString()})();` ], { type: 'text/javascript' }
+				) );
+				worker = new Worker( workerUrl );
 
-				}
+				// Both browser-level failures and worker-reported errors release resources.
+				worker.onerror = event => fail( new Error( event.message || 'Recorder worker failed.' ) );
+				worker.onmessageerror = () => fail( new Error( 'Unreadable recorder worker message.' ) );
 
-				encoder = new GIF(
-					{
-						workers: 2,
-						quality: 1,
-						repeat: 0,
-						workerScript,
-						width: b8.Core.offCanvas.width,
-						height: b8.Core.offCanvas.height
+				/**
+				 * Handle worker readiness, completed GIF bytes, and encoding errors.
+				 *
+				 * @param {MessageEvent} event - Encoder worker reply.
+				 * @returns {void}
+				 */
+				worker.onmessage = function( event ) {
+
+					const message = event.data;
+
+					if ( message.type === 'error' ) {
+
+						fail( new Error( message.message ) );
+
+					} else if ( message.type === 'finished' ) {
+
+						save( new Blob( [ message.bytes ], { type: 'image/gif' } ) );
+
+					} else if ( message.type === 'ready' && !encoding ) {
+
+						ready = true;
+
+						// The first ready reply starts capture. Later replies only unlock
+						// the next timer tick, keeping raw work bounded to one frame.
+						if ( !timer ) {
+
+							capture();
+
+							if ( !worker ) {
+
+								return;
+
+							}
+
+							// The timer requests samples; capture timestamps determine playback.
+							timer = setInterval( capture, frameInterval );
+
+						}
+
 					}
-				);
 
-				encoder.on( 'finished', save );
+				};
 
-				encoder.on(
-					'abort',
-					() => {
-
-						encoder = null;
-						encoding = false;
-					}
-				);
-
-				capture();
-
-				if ( !encoder ) {
-
-					return false;
-
-				}
-
-				timer = setInterval( capture, 100 );
+				worker.postMessage( { type: 'init', libraryUrl } );
 				return true;
 
 			} catch ( error ) {
@@ -178,15 +405,24 @@
 
 
 		/**
-		 * Stop capturing and encode the collected frames for automatic download.
+		 * Stop capturing and finish the already encoded GIF for automatic download.
+		 * Cancels without a download if library loading has not completed. Otherwise
+		 * waits for in-flight work and measures the final frame through the stop time.
 		 *
 		 * @returns {boolean} Whether a recording was stopped.
 		 */
 		stop() {
 
-			if ( !encoder || encoding ) {
+			if ( !worker || encoding ) {
 
 				return false;
+
+			}
+
+			if ( !timer ) {
+
+				cleanup();
+				return true;
 
 			}
 
@@ -196,7 +432,12 @@
 
 			try {
 
-				encoder.render();
+				// Include time since the last capture even if no timer fired during it.
+				// Keep a minimum GIF tick (10 ms) for an immediately stopped frame.
+				const delay = Math.max( 10, performance.now() - lastCaptureTime );
+
+				// Messages are ordered: any in-flight frame finishes before this.
+				worker.postMessage( { type: 'finish', delay } );
 				return true;
 
 			} catch ( error ) {
@@ -238,7 +479,7 @@
 
 		}
 
-		if ( encoder ) {
+		if ( worker ) {
 
 			b8.Recorder.stop();
 

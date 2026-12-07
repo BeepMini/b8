@@ -1,137 +1,258 @@
-/** @file Exercise recorder timing, native pixels, keyboard toggles and downloads. */
+/** @file Verify worker streaming, bounded capture, native pixels and downloads. */
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import vm from 'node:vm';
 
 /**
- * Load the plugin with browser and encoder substitutes, without spawning workers.
- * @returns {Object} Recorder and observable capture/download activity.
+ * Run the actual serialized worker in an isolated realm with queued messages.
+ * The gifenc substitute records writes, letting tests inspect lifetime and delay.
+ *
+ * @returns {Object} Engine, message queues, encoder writes and browser activity.
  */
 function setup() {
-	const state = { encoders: [], downloads: 0, intervals: new Map(), errors: [], captures: [] };
+
+	const state = { workers: [], blobs: new Map(), intervals: new Map(), errors: [], reads: [], writes: [], downloads: [], imports: [] };
+	// Control the monotonic clock independently of timer callbacks to model throttling.
+	state.now = 0;
 	const b8 = { CONFIG: { CRT_ENABLE: false }, Core: {
 		offCanvas: { width: 160, height: 120 },
-		// Display stretching is CSS-only; backing pixels remain native size.
-		realCanvas: { width: 160, height: 120 },
 		offCtx: { getImageData( ...args ) {
-			state.captures.push( args );
-			return { data: new Uint8ClampedArray( 4 ), width: 160, height: 120 };
+			state.reads.push( args );
+			return { data: new Uint8ClampedArray( [ 255, 0, 0, 255 ] ) };
 		} }
 	} };
-	/** Minimal gif.js interface; retain frames and callbacks for assertions. */
-	class GIF {
-		/** @param {Object} options - Encoder settings supplied by the plugin. */
-		constructor( options ) { this.options = options; this.frames = []; this.events = {}; state.encoders.push( this ); }
-		/** Store an event callback. */
-		on( name, callback ) { this.events[ name ] = callback; }
-		/** Retain captured pixels and GIF delay. */
-		addFrame( pixels, options ) { this.frames.push( { pixels, options } ); }
-		/** Mark encoding as started. */
-		render() { this.running = true; }
+
+	/** Blob stand-in retains worker source and GIF output for inspection. */
+	class Blob {
+		constructor( parts, options ) { this.parts = parts; this.type = options.type; }
 	}
+
+	/** Execute the worker source, keeping both directions asynchronous. */
+	class Worker {
+		constructor( url ) {
+
+			this.queue = [];
+			this.replies = [];
+			this.scope = {
+				Uint8Array,
+				postMessage: ( message, transfers ) => this.replies.push( { message, transfers } ),
+				close() {},
+				importScripts: url => {
+
+					state.imports.push( url );
+					// Match the CommonJS export shape of the pinned CDN bundle.
+					this.scope.module.exports = {
+						GIFEncoder: () => ( {
+							writeFrame: ( index, width, height, options ) => state.writes.push( { index, width, height, options } ),
+							finish: () => { state.finished = true; },
+							bytesView: () => new Uint8Array( [ 71, 73, 70 ] )
+						} ),
+						quantize: () => [ [ 255, 0, 0 ] ],
+						applyPalette: () => new Uint8Array( [ 0 ] )
+					};
+
+				}
+			};
+			this.scope.self = this.scope;
+			vm.runInNewContext( state.blobs.get( url ).parts.join( '' ), this.scope );
+			state.workers.push( this );
+
+		}
+
+		/** Transfer raw pixel ownership, as a browser worker does. */
+		postMessage( message, transfers = [] ) {
+
+			this.queue.push( structuredClone( message, { transfer: transfers } ) );
+
+		}
+
+		/** Process one page message and deliver all resulting replies. */
+		step() {
+
+			this.scope.onmessage( { data: this.queue.shift() } );
+			for ( const reply of this.replies.splice( 0 ) ) this.onmessage( { data: reply.message } );
+
+		}
+
+		/** Track resource cleanup. */
+		terminate() { this.terminated = true; }
+	}
+
 	const context = vm.createContext( {
-		b8, GIF, console: { error: ( ...args ) => state.errors.push( args ) },
+		b8, Worker, Blob,
+		performance: { now: () => state.now },
+		console: { error: ( ...args ) => state.errors.push( args ) },
 		document: {
-			addEventListener: ( name, handler ) => { state.keydown = handler; },
+			addEventListener: ( name, callback ) => { state.keydown = callback; },
 			body: { appendChild() {} },
-			createElement: () => ( { click() { state.downloads++; state.filename = this.download; }, remove() {} } )
+			createElement: () => ( { click() { state.downloads.push( this.download ); }, remove() {} } )
 		},
-		URL: { createObjectURL: () => 'blob:recording', revokeObjectURL() {} },
+		URL: {
+			createObjectURL( blob ) { const url = `blob:${state.blobs.size}`; state.blobs.set( url, blob ); return url; },
+			revokeObjectURL() {}
+		},
 		setTimeout() {},
-		setInterval: ( callback, delay ) => { state.intervals.set( callback, delay ); return callback; },
+		setInterval: ( callback, delay ) => { assert.equal( delay, 1000 / 15 ); state.intervals.set( callback, delay ); return callback; },
 		clearInterval: id => state.intervals.delete( id )
 	} );
-	// Use the real URL helper so filename assertions cover its sanitization rules.
-	vm.runInContext( readFileSync( new URL( '../src/internal/utilities.js', import.meta.url ), 'utf8' ), context );
-	vm.runInContext( readFileSync( new URL( '../src/plugins/recorder/recorder.js', import.meta.url ), 'utf8' ), context );
-	return { b8, state, context };
+	for ( const path of [ 'internal/utilities.js', 'plugins/recorder/recorder.js' ] ) {
+
+		vm.runInContext( readFileSync( new URL( `../src/${path}`, import.meta.url ), 'utf8' ), context );
+
+	}
+	return { b8, state, tick: ( milliseconds = 1000 / 15 ) => {
+
+		state.now += milliseconds;
+		for ( const callback of state.intervals.keys() ) callback();
+
+	} };
+
 }
 
-/** Frames use native dimensions and independent snapshots, with 100 ms delays. */
-test( 'recorder captures native pixels at 10 fps and downloads on completion', () => {
-	const { b8, state } = setup();
-	b8.Recorder.setWorkerScript( '/vendor/gif.worker.js' );
+/** Frames encode during recording, with one in-flight message and preserved delays. */
+test( 'live recording bounds raw frames and finishes after queued work', () => {
+
+	const { b8, state, tick } = setup();
 	state.keydown( { key: '9' } );
-	const gif = state.encoders[ 0 ];
-	assert.equal( gif.options.width, 160 );
-	assert.equal( gif.options.height, 120 );
-	assert.equal( gif.options.workerScript, '/vendor/gif.worker.js' );
-	assert.equal( gif.frames.length, 1 );
-	for ( const [ capture, delay ] of state.intervals ) {
-		assert.equal( delay, 100 );
-		capture();
-	}
-	assert.deepEqual( state.captures.map( args => Array.from( args ) ), [ [ 0, 0, 160, 120 ], [ 0, 0, 160, 120 ] ] );
-	assert.notEqual( gif.frames[ 0 ].pixels, gif.frames[ 1 ].pixels );
-	assert.ok( gif.frames.every( frame => frame.options.delay === 100 ) );
+	const worker = state.workers[ 0 ];
+	worker.step(); // Load the CDN module and capture the first frame.
+	assert.equal( state.imports[ 0 ], 'https://cdn.jsdelivr.net/npm/gifenc@1.0.3/dist/gifenc.js' );
+	assert.equal( worker.queue.length, 1 );
+	tick();
+	tick();
+	assert.equal( worker.queue.length, 1 );
+	assert.equal( state.reads.length, 1 );
+	worker.step(); // Hold the first indexed frame, releasing its raw pixels.
+	tick();
+	assert.equal( worker.queue[ 0 ].delay, 200 );
+	worker.step(); // Encode the preceding frame before recording stops.
+	assert.equal( state.writes.length, 1 );
+	assert.equal( state.writes[ 0 ].options.delay, 200 );
+	assert.equal( state.writes[ 0 ].width, 160 );
+	assert.equal( state.writes[ 0 ].height, 120 );
 	state.keydown( { key: '9', repeat: true } );
-	assert.equal( gif.running, undefined );
+	assert.equal( state.intervals.size, 1 );
 	state.keydown( { key: '9' } );
-	assert.equal( gif.running, true );
 	assert.equal( state.intervals.size, 0 );
 	assert.equal( b8.Recorder.start(), false );
-	assert.equal( state.downloads, 0 );
-	gif.events.finished( {} );
-	assert.equal( state.downloads, 1 );
-	assert.match( state.filename, /^beepmini-\d+\.gif$/ );
+	worker.step();
+	assert.equal( state.writes[ 1 ].options.delay, 10 );
+	assert.equal( state.finished, true );
+	assert.equal( worker.terminated, true );
+	assert.match( state.downloads[ 0 ], /^beepmini-\d+\.gif$/ );
 	assert.equal( b8.Recorder.start(), true );
-	// Read the configured game name at save time and retain the timestamp suffix.
-	b8.CONFIG.NAME = 'My Game / Adventure!';
+
+} );
+
+/** GIF centisecond rounding preserves the cumulative duration at 15 fps. */
+test( '15 fps frame delays do not accumulate rounding drift', () => {
+
+	const { b8, state, tick } = setup();
+	b8.Recorder.start();
+	const worker = state.workers[ 0 ];
+	worker.step();
+	worker.step();
+	for ( let frame = 1; frame < 15; frame++ ) {
+
+		tick();
+		worker.step();
+
+	}
+	// Stop one interval after the last capture without requesting another sample.
+	state.now += 1000 / 15;
 	b8.Recorder.stop();
-	state.encoders[ 1 ].events.finished( {} );
-	assert.match( state.filename, /^my-game-adventure-\d+\.gif$/ );
+	worker.step();
+	const delays = state.writes.map( frame => frame.options.delay );
+	assert.equal( delays.length, 15 );
+	assert.equal( delays.reduce( ( total, delay ) => total + delay, 0 ), 1000 );
+	assert.ok( delays.every( delay => delay === 60 || delay === 70 ) );
+
 } );
 
-/** Enabled effects are read directly from native-size presentation pixels. */
-test( 'recorder includes CRT presentation and follows effect toggles during capture', () => {
-	const { b8, state, context } = setup();
-	const reads = [];
-	const pixels = { source: 'CRT pixels' };
-	b8.Core.realCtx = {
-		getImageData( ...args ) { reads.push( args ); return pixels; }
-	};
-	// Capturing pixels should neither allocate a canvas nor redraw the screen.
-	context.document.createElement = () => {
-		throw new Error( 'Unexpected intermediate canvas' );
-	};
+/** Real time between callbacks, and through stop, determines playback duration. */
+test( 'delayed and skipped timers preserve measured playback time', () => {
+
+	const { b8, state, tick } = setup();
+	b8.Recorder.start();
+	const worker = state.workers[ 0 ];
+	worker.step();
+	worker.step();
+
+	// A single timer callback arrives a full second after the first capture.
+	tick( 1000 );
+	assert.equal( worker.queue[ 0 ].delay, 1000 );
+
+	// A busy-worker tick must not reset the last successful capture timestamp.
+	tick( 250 );
+	assert.equal( worker.queue.length, 1 );
+	worker.step();
+	tick( 750 );
+	assert.equal( worker.queue[ 0 ].delay, 1000 );
+
+	// Stop after a gap with no timer callbacks, including an in-flight frame.
+	state.now += 430;
+	b8.Recorder.stop();
+	worker.step();
+	worker.step();
+	assert.deepEqual( state.writes.map( frame => frame.options.delay ), [ 1000, 1000, 430 ] );
+	assert.equal( state.writes.reduce( ( total, frame ) => total + frame.options.delay, 0 ), 2430 );
+
+} );
+
+/** Effects are captured without resampling; a stop waits for the pending frame. */
+test( 'CRT pixels, transfer ownership and configured filenames survive streaming', () => {
+
+	const { b8, state, tick } = setup();
+	let pixels;
+	b8.Core.realCtx = { getImageData( ...args ) {
+
+		assert.deepEqual( args, [ 0, 0, 160, 120 ] );
+		pixels = new Uint8ClampedArray( [ 0, 255, 0, 255 ] );
+		return { data: pixels };
+
+	} };
 	b8.CONFIG.CRT_ENABLE = true;
-	assert.equal( b8.Recorder.start(), true );
-	const gif = state.encoders[ 0 ];
-	assert.equal( gif.frames[ 0 ].pixels, pixels );
-	assert.deepEqual( reads[ 0 ], [ 0, 0, 160, 120 ] );
-	const capture = state.intervals.keys().next().value;
-	capture();
-	assert.equal( reads.length, 2 );
+	b8.CONFIG.NAME = 'My Game / Adventure!';
+	b8.Recorder.start();
+	const worker = state.workers[ 0 ];
+	worker.step();
+	assert.equal( pixels.byteLength, 0 ); // The page no longer owns the raw buffer.
+	worker.step();
 	b8.CONFIG.CRT_ENABLE = false;
-	capture();
-	assert.equal( reads.length, 2 );
-	assert.equal( state.captures.length, 1 );
-	assert.notEqual( gif.frames[ 2 ].pixels, pixels );
+	tick();
+	assert.equal( state.reads.length, 1 );
+	b8.Recorder.stop();
+	assert.deepEqual( worker.queue.map( message => message.type ), [ 'frame', 'finish' ] );
+	worker.step();
+	worker.step();
+	assert.match( state.downloads[ 0 ], /^my-game-adventure-\d+\.gif$/ );
+
 } );
 
-/** Unready engines, text entry and missing dependencies do not break gameplay. */
-test( 'recorder ignores text entry and recovers from capture failures', () => {
-	const { b8, state, context } = setup();
-	for ( const event of [
-		{ key: '8' }, { key: '9', ctrlKey: true },
-		{ key: '9', target: { tagName: 'INPUT' } },
-		{ key: '9', target: { isContentEditable: true } }
-	] ) state.keydown( event );
-	assert.equal( state.encoders.length, 0 );
-	const canvas = b8.Core.offCanvas;
-	b8.Core.offCanvas = null;
-	assert.equal( b8.Recorder.start(), false );
-	b8.Core.offCanvas = canvas;
-	const Encoder = context.GIF;
-	context.GIF = undefined;
-	assert.equal( b8.Recorder.start(), false );
-	context.GIF = Encoder;
-	const getPixels = b8.Core.offCtx.getImageData;
+/** Startup cancellation and asynchronous failures release resources for a retry. */
+test( 'worker and canvas failures recover, while text entry is ignored', () => {
+
+	const { b8, state } = setup();
+	for ( const event of [ { key: '8' }, { key: '9', ctrlKey: true }, { key: '9', target: { tagName: 'INPUT' } } ] ) {
+
+		state.keydown( event );
+
+	}
+	assert.equal( state.workers.length, 0 );
+	b8.Recorder.start();
+	assert.equal( b8.Recorder.stop(), true );
+	assert.equal( state.workers[ 0 ].terminated, true );
+	assert.equal( state.downloads.length, 0 );
+	b8.Recorder.start();
+	state.workers[ 1 ].onerror( { message: 'CDN unavailable' } );
+	assert.equal( state.workers[ 1 ].terminated, true );
+	b8.Recorder.start();
 	b8.Core.offCtx.getImageData = () => { throw new Error( 'Tainted canvas' ); };
-	assert.equal( b8.Recorder.start(), false );
+	state.workers[ 2 ].step();
+	assert.equal( state.workers[ 2 ].terminated, true );
 	assert.equal( state.intervals.size, 0 );
-	b8.Core.offCtx.getImageData = getPixels;
-	assert.equal( b8.Recorder.start(), true );
 	assert.equal( state.errors.length, 2 );
+	assert.equal( b8.Recorder.start(), true );
+
 } );
