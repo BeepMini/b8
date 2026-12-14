@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import vm from 'node:vm';
+import { fileURLToPath } from 'node:url';
 
 /**
  * Record canvas scopes and transforms without requiring a browser dependency.
@@ -39,7 +40,9 @@ function setup() {
 	}
 	const scope = vm.createContext( { b8, Path2D } );
 	for ( const module of [ 'internal/utilities', 'internal/core', 'internal/textrenderer', 'internal/tilemap', 'internal/particles', 'public' ] ) {
-		vm.runInContext( readFileSync( new URL( `../src/${module}.js`, import.meta.url ), 'utf8' ), scope );
+		// Real source paths keep these specialized harnesses visible to Node coverage.
+		const source = new URL( `../src/${module}.js`, import.meta.url );
+		vm.runInContext( readFileSync( source, 'utf8' ), scope, { filename: fileURLToPath( source ) } );
 	}
 	const ctx = makeContext();
 	b8.Core.offCtx = ctx;

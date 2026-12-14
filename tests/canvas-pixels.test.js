@@ -1,18 +1,8 @@
-/** @file Optional raster tests exercise actual pixels through the source renderers. */
+/** @file Native raster tests exercise actual pixels through the source renderers. */
 import assert from 'node:assert/strict';
-import { createRequire } from 'node:module';
 import test from 'node:test';
 import { loadEngine, font } from './helpers/engine.js';
-
-// Keep the ordinary suite dependency-free; an explicitly requested backend must load.
-const require = createRequire( import.meta.url );
-let canvasModule;
-try {
-	canvasModule = require( process.env.BEEP8_CANVAS_MODULE || '@napi-rs/canvas' );
-} catch ( error ) {
-	if ( process.env.BEEP8_CANVAS_MODULE || error.code !== 'MODULE_NOT_FOUND' ) throw error;
-}
-const options = { skip: !canvasModule && 'Install @napi-rs/canvas or set BEEP8_CANVAS_MODULE to run pixel tests.' };
+import { canvasModule } from './helpers/canvas.js';
 
 /** Create a native canvas and solid test glyphs without depending on game assets. */
 function setup() {
@@ -57,7 +47,7 @@ const white = [ 255, 255, 255, 255 ];
 const black = [ 0, 0, 0, 255 ];
 
 /** Every renderer must respect the same translated world area below a HUD. */
-test( 'native pixels: sprites, text, tilemaps, shapes and particles respect viewport offsets', options, () => {
+test( 'native pixels: sprites, text, tilemaps, shapes and particles respect viewport offsets', () => {
 	const paths = [
 		b8 => b8.spr( 1, 0, 0 ),
 		b8 => b8.printChar( 1 ),
@@ -76,7 +66,7 @@ test( 'native pixels: sprites, text, tilemaps, shapes and particles respect view
 } );
 
 /** Child geometry may extend beyond its parent, but its pixels cannot escape. */
-test( 'native pixels: nested clipping intersects parent rectangles', options, () => {
+test( 'native pixels: nested clipping intersects parent rectangles', () => {
 	const { b8, ctx } = setup();
 	b8.cls( 0 );
 	b8.color( 1, -1 );
@@ -89,7 +79,7 @@ test( 'native pixels: nested clipping intersects parent rectangles', options, ()
 } );
 
 /** Clearing ignores world translation while retaining the fixed viewport clip. */
-test( 'native pixels: clearing a viewport preserves the HUD with extreme offsets', options, () => {
+test( 'native pixels: clearing a viewport preserves the HUD with extreme offsets', () => {
 	const { b8, ctx } = setup();
 	b8.cls( 2 );
 	b8.locate( 0, 2 );
@@ -98,7 +88,7 @@ test( 'native pixels: clearing a viewport preserves the HUD with extreme offsets
 } );
 
 /** A failed callback must release its clip and preserve the caller's current path. */
-test( 'native pixels: errors restore transforms, clipping and the caller path', options, () => {
+test( 'native pixels: errors restore transforms, clipping and the caller path', () => {
 	const { b8, ctx, glyphs } = setup();
 	b8.cls( 0 );
 	ctx.beginPath();
@@ -117,7 +107,7 @@ test( 'native pixels: errors restore transforms, clipping and the caller path', 
 } );
 
 /** Transparent multicolour sprite pixels retain the already drawn background. */
-test( 'native pixels: multicolour sprite transparency preserves existing pixels', options, () => {
+test( 'native pixels: multicolour sprite transparency preserves existing pixels', () => {
 	const { b8, ctx, glyphs } = setup();
 	const atlas = canvasModule.createCanvas( 192, 12 );
 	const drawing = atlas.getContext( '2d' );

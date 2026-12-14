@@ -1,6 +1,7 @@
 /** @file Shared source-level test environment; substitutes platform services only. */
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
+import { fileURLToPath } from 'node:url';
 
 /**
  * Convert plain cross-realm results into objects that strict assertions can compare.
@@ -16,9 +17,11 @@ export function plain( value ) {
  * Create an isolated engine with real validation, serialization, and async bookkeeping.
  * Canvas calls are recorded, not rasterized; these tests do not replace browser QA.
  * @param {string[]} modules Module names or paths relative to src, without .js.
+ * @param {Object} [options={}] Optional platform substitutions.
+ * @param {boolean} [options.stubRenderer=true] Substitute presentation outside integration checks.
  * @returns {Object} Engine, storage, events, drawing calls, and VM evaluation helper.
  */
-export function loadEngine( modules ) {
+export function loadEngine( modules, { stubRenderer = true } = {} ) {
 	const document = new EventTarget();
 	const window = new EventTarget();
 	const canvas = new EventTarget();
@@ -61,6 +64,8 @@ export function loadEngine( modules ) {
 	const b8 = {};
 	const context = vm.createContext( {
 		b8, document, window, console, Event, CustomEvent, Date: Clock, atob, btoa,
+		// These standard data APIs support cartridge tests without browser mocks.
+		TextEncoder, TextDecoder, Blob,
 		CanvasRenderingContext2D: RecordingContext,
 		setInterval: ( callback, delay ) => {
 			const id = nextInterval++;
@@ -78,7 +83,9 @@ export function loadEngine( modules ) {
 		name => name.includes( '/' ) || name.startsWith( 'public' ) ? name : `internal/${name}`
 	) ];
 	for ( const file of files ) {
-		vm.runInContext( readFileSync( new URL( `../../src/${file}.js`, import.meta.url ), 'utf8' ), context, { filename: `${file}.js` } );
+		// Absolute filenames let V8 attribute VM execution to the actual source files.
+		const source = new URL( `../../src/${file}.js`, import.meta.url );
+		vm.runInContext( readFileSync( source, 'utf8' ), context, { filename: fileURLToPath( source ) } );
 	}
 	Object.assign( b8.CONFIG, { NAME: 'Module tests', CHR_WIDTH: 12, CHR_HEIGHT: 12, SCREEN_COLS: 6, SCREEN_ROWS: 5 } );
 	b8.Core.realCanvas = canvas;
@@ -86,12 +93,14 @@ export function loadEngine( modules ) {
 	b8.Core.offCtx = ctx;
 	// Asset initialization and browser presentation are outside these unit tests.
 	b8.Core.preflight = () => {};
-	b8.Renderer = { render() {}, markDirty() {} };
+	if ( stubRenderer ) b8.Renderer = { render() {}, markDirty() {} };
 	b8.Utilities.fatal = message => { throw new Error( String( message ) ); };
 	b8.Utilities.log = () => {};
 	document.addEventListener( 'b8.stateChange', event => events.push( plain( event.detail ) ) );
 	return { b8, document, window, canvas, ctx, storage, events, draws, clock, intervals, frames,
-		evaluate: code => vm.runInContext( code, context ),
+		/** Evaluate a probe with optional VM limits and a source URL for coverage attribution. */
+		evaluate: ( code, source, options = {} ) => vm.runInContext( code, context,
+			{ ...options, ...( source ? { filename: fileURLToPath( source ) } : {} ) } ),
 		/** Inject a platform service such as prompt() or a native canvas Path2D. */
 		setGlobal( name, value ) { context[ name ] = value; },
 		/** Advance one scheduled frame without sleeping or invoking real browser timers. */

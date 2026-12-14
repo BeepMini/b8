@@ -29,6 +29,22 @@ test( 'fixed updates accumulate fractional frames and render once per presentati
 	assert.equal( frames.size, 1 );
 } );
 
+/** Capture notifications must follow drawing and report actual fixed updates. */
+test( 'afterGameDraw reports fixed updates after game drawing and presentation', async () => {
+	const { b8, document, advanceFrame } = setup();
+	const order = [];
+	b8.Renderer.render = () => order.push( 'present' );
+	document.addEventListener( 'b8.afterGameDraw', event => {
+		order.push( `capture:${event.detail.numUpdates}` );
+	} );
+	b8.frame( () => order.push( 'draw' ), () => order.push( 'update' ), 40 );
+	await advanceFrame( 10 );
+	assert.deepEqual( order, [ 'draw', 'present', 'capture:0' ] );
+	order.length = 0;
+	await advanceFrame( 50 );
+	assert.deepEqual( order, [ 'update', 'update', 'draw', 'present', 'capture:2' ] );
+} );
+
 test( 'long frame delays cap simulation catch-up and expose actual elapsed time', async () => {
 	const { b8, advanceFrame } = setup();
 	const steps = [];

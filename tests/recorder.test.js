@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import vm from 'node:vm';
+import { fileURLToPath } from 'node:url';
 
 /**
  * Run the actual serialized worker in an isolated realm with queued messages.
@@ -16,6 +17,8 @@ function setup() {
 	// Control the monotonic clock independently of timer callbacks to model throttling.
 	state.now = 0;
 	const b8 = { CONFIG: { CRT_ENABLE: false }, Core: {
+		// A separate DOM container holds display-only overlays, never canvas pixels.
+		container: { appendChild( element ) { state.indicator = element; } },
 		offCanvas: { width: 160, height: 120 },
 		offCtx: { getImageData( ...args ) {
 			state.reads.push( args );
@@ -48,7 +51,12 @@ function setup() {
 							finish: () => { state.finished = true; },
 							bytesView: () => new Uint8Array( [ 71, 73, 70 ] )
 						} ),
-						quantize: () => [ [ 255, 0, 0 ] ],
+						quantize: ( rgba, maxColors ) => {
+
+							assert.equal( maxColors, 64 );
+							return [ [ 255, 0, 0 ] ];
+
+						},
 						applyPalette: () => new Uint8Array( [ 0 ] )
 					};
 
@@ -84,9 +92,27 @@ function setup() {
 		performance: { now: () => state.now },
 		console: { error: ( ...args ) => state.errors.push( args ) },
 		document: {
-			addEventListener: ( name, callback ) => { state.keydown = callback; },
+			addEventListener: ( name, callback ) => {
+
+				if ( name === 'keydown' ) state.keydown = callback;
+				else state.afterDraw = callback;
+
+			},
 			body: { appendChild() {} },
-			createElement: () => ( { click() { state.downloads.push( this.download ); }, remove() {} } )
+			createElement: tagName => ( {
+				tagName,
+				style: {},
+				attributes: {},
+				setAttribute( name, value ) { this.attributes[ name ] = value; },
+				click() { state.downloads.push( this.download ); },
+				remove() { this.removed = true; },
+				animate( frames, options ) {
+
+					this.animation = { frames, options, cancel() { this.cancelled = true; } };
+					return this.animation;
+
+				}
+			} )
 		},
 		URL: {
 			createObjectURL( blob ) { const url = `blob:${state.blobs.size}`; state.blobs.set( url, blob ); return url; },
@@ -98,17 +124,83 @@ function setup() {
 	} );
 	for ( const path of [ 'internal/utilities.js', 'plugins/recorder/recorder.js' ] ) {
 
-		vm.runInContext( readFileSync( new URL( `../src/${path}`, import.meta.url ), 'utf8' ), context );
+		// Preserve source identity so recorder execution appears in coverage reports.
+		const source = new URL( `../src/${path}`, import.meta.url );
+		vm.runInContext( readFileSync( source, 'utf8' ), context, { filename: fileURLToPath( source ) } );
 
 	}
-	return { b8, state, tick: ( milliseconds = 1000 / 15 ) => {
+	return { b8, state, tick: ( milliseconds = 1000 / 15, numUpdates = 2 ) => {
 
 		state.now += milliseconds;
-		for ( const callback of state.intervals.keys() ) callback();
+		state.afterDraw( { detail: { numUpdates } } );
 
 	} };
 
 }
+
+/** The blinking DOM label follows capture lifecycle without entering frame messages. */
+test( 'recording overlay appears on capture and disappears immediately on stop or failure', () => {
+
+	const { b8, state, tick } = setup();
+	b8.Recorder.start();
+	const worker = state.workers[ 0 ];
+	assert.equal( state.indicator, undefined );
+	worker.step();
+	assert.equal( state.indicator, undefined );
+	tick( 0 );
+	const indicator = state.indicator;
+	assert.equal( indicator.tagName, 'span' );
+	assert.equal( indicator.textContent, '\u25cf RECORDING' );
+	assert.match( indicator.style.cssText, /bottom: 8px/ );
+	assert.match( indicator.style.cssText, /left: 8px/ );
+	assert.equal( indicator.animation.options.duration, 1000 );
+	assert.equal( indicator.animation.options.iterations, Infinity );
+	assert.equal( indicator.removed, undefined );
+	assert.deepEqual( Object.keys( worker.queue[ 0 ] ).sort(), [ 'buffer', 'delay', 'height', 'type', 'width' ] );
+
+	b8.Recorder.stop();
+	assert.equal( indicator.removed, true );
+	assert.equal( indicator.animation.cancelled, true );
+	assert.equal( state.downloads.length, 0 ); // Hidden before encoding completes.
+	worker.step();
+	worker.step();
+
+	b8.Recorder.start();
+	const nextWorker = state.workers[ 1 ];
+	nextWorker.step();
+	tick( 0 );
+	assert.notEqual( state.indicator, indicator );
+	nextWorker.onerror( { message: 'Worker failed' } );
+	assert.equal( state.indicator.removed, true );
+	assert.equal( state.indicator.animation.cancelled, true );
+
+} );
+
+/** Capture cadence follows updates, ignoring extra draws and worker reply timing. */
+test( 'capture follows every second update and collapses catch-up draws', () => {
+
+	const { b8, state, tick } = setup();
+	b8.Recorder.start();
+	const worker = state.workers[ 0 ];
+	worker.step();
+	assert.equal( worker.queue.length, 0 );
+
+	tick( 16, 1 );
+	tick( 1, 0 );
+	tick( 1, 0 );
+	assert.equal( state.reads.length, 0 );
+	tick( 15, 1 );
+	assert.equal( state.reads.length, 1 );
+	worker.step();
+	assert.equal( state.reads.length, 1 ); // A worker reply cannot initiate capture.
+
+	tick( 50, 3 );
+	assert.equal( state.reads.length, 2 ); // Only one presented image exists.
+	worker.step();
+	tick( 17, 1 );
+	assert.equal( state.reads.length, 3 ); // Keep the odd update remainder.
+
+} );
 
 /** Frames encode during recording, with one in-flight message and preserved delays. */
 test( 'live recording bounds raw frames and finishes after queued work', () => {
@@ -116,7 +208,8 @@ test( 'live recording bounds raw frames and finishes after queued work', () => {
 	const { b8, state, tick } = setup();
 	state.keydown( { key: '9' } );
 	const worker = state.workers[ 0 ];
-	worker.step(); // Load the CDN module and capture the first frame.
+	worker.step(); // Load the CDN module; wait for the next eligible game draw.
+	tick( 0 );
 	assert.equal( state.imports[ 0 ], 'https://cdn.jsdelivr.net/npm/gifenc@1.0.3/dist/gifenc.js' );
 	assert.equal( worker.queue.length, 1 );
 	tick();
@@ -132,7 +225,7 @@ test( 'live recording bounds raw frames and finishes after queued work', () => {
 	assert.equal( state.writes[ 0 ].width, 160 );
 	assert.equal( state.writes[ 0 ].height, 120 );
 	state.keydown( { key: '9', repeat: true } );
-	assert.equal( state.intervals.size, 1 );
+	assert.equal( worker.queue.length, 0 );
 	state.keydown( { key: '9' } );
 	assert.equal( state.intervals.size, 0 );
 	assert.equal( b8.Recorder.start(), false );
@@ -152,6 +245,7 @@ test( '15 fps frame delays do not accumulate rounding drift', () => {
 	b8.Recorder.start();
 	const worker = state.workers[ 0 ];
 	worker.step();
+	tick( 0 );
 	worker.step();
 	for ( let frame = 1; frame < 15; frame++ ) {
 
@@ -171,12 +265,13 @@ test( '15 fps frame delays do not accumulate rounding drift', () => {
 } );
 
 /** Real time between callbacks, and through stop, determines playback duration. */
-test( 'delayed and skipped timers preserve measured playback time', () => {
+test( 'delayed and skipped draws preserve measured playback time', () => {
 
 	const { b8, state, tick } = setup();
 	b8.Recorder.start();
 	const worker = state.workers[ 0 ];
 	worker.step();
+	tick( 0 );
 	worker.step();
 
 	// A single timer callback arrives a full second after the first capture.
@@ -217,6 +312,7 @@ test( 'CRT pixels, transfer ownership and configured filenames survive streaming
 	b8.Recorder.start();
 	const worker = state.workers[ 0 ];
 	worker.step();
+	tick( 0 );
 	assert.equal( pixels.byteLength, 0 ); // The page no longer owns the raw buffer.
 	worker.step();
 	b8.CONFIG.CRT_ENABLE = false;
@@ -233,7 +329,7 @@ test( 'CRT pixels, transfer ownership and configured filenames survive streaming
 /** Startup cancellation and asynchronous failures release resources for a retry. */
 test( 'worker and canvas failures recover, while text entry is ignored', () => {
 
-	const { b8, state } = setup();
+	const { b8, state, tick } = setup();
 	for ( const event of [ { key: '8' }, { key: '9', ctrlKey: true }, { key: '9', target: { tagName: 'INPUT' } } ] ) {
 
 		state.keydown( event );
@@ -250,6 +346,7 @@ test( 'worker and canvas failures recover, while text entry is ignored', () => {
 	b8.Recorder.start();
 	b8.Core.offCtx.getImageData = () => { throw new Error( 'Tainted canvas' ); };
 	state.workers[ 2 ].step();
+	tick( 0 );
 	assert.equal( state.workers[ 2 ].terminated, true );
 	assert.equal( state.intervals.size, 0 );
 	assert.equal( state.errors.length, 2 );

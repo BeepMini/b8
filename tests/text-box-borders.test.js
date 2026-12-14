@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import vm from 'node:vm';
+import { fileURLToPath } from 'node:url';
 
 /**
  * Load box entry points with real validation and minimal browser substitutes.
@@ -18,7 +19,9 @@ function loadBoxEngine() {
 	};
 	const context = vm.createContext( { b8 } );
 	for ( const file of [ 'internal/utilities', 'public', 'internal/textrenderer', 'internal/menu' ] ) {
-		vm.runInContext( readFileSync( new URL( `../src/${file}.js`, import.meta.url ), 'utf8' ), context );
+		// Real source paths keep these specialized harnesses visible to Node coverage.
+		const source = new URL( `../src/${file}.js`, import.meta.url );
+		vm.runInContext( readFileSync( source, 'utf8' ), context, { filename: fileURLToPath( source ) } );
 	}
 	// Report invalid inputs without needing the browser crash screen.
 	b8.Utilities.fatal = message => { throw new Error( message ); };
@@ -101,7 +104,9 @@ test( 'drawBox supports independent edges with horizontal and vertical fallbacks
 	};
 	vm.runInNewContext(
 		readFileSync( new URL( '../src/internal/textrenderer.js', import.meta.url ), 'utf8' ),
-		{ b8 }
+		{ b8 },
+		// Attribute this separate drawing harness to the same renderer source.
+		{ filename: fileURLToPath( new URL( '../src/internal/textrenderer.js', import.meta.url ) ) }
 	);
 	const state = b8.Core.drawState;
 	let drawn;

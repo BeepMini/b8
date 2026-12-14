@@ -52,18 +52,33 @@ test( 'reset during initialization prevents restarting the discarded scene', () 
 } );
 
 test( 'pause and resume reuse callbacks without initializing the scene again', () => {
-	const { b8, frames } = setup();
+	const { b8, frames, order } = setup();
 	let inits = 0;
 	const render = () => {};
 	const update = () => {};
 	b8.Scene.add( 'game', { init: () => inits++, render, update }, 45 );
 	b8.Scene.set( 'game' );
 	b8.Scene.pause();
-	assert.equal( frames.at( -1 ).render, null );
-	assert.equal( frames.at( -1 ).update, null );
+	// Pausing cancels scheduling rather than creating an empty frame loop.
+	assert.equal( frames.length, 1 );
+	assert.deepEqual( order, [ 'stop', 'frame', 'stop' ] );
 	b8.Scene.resume();
 	assert.deepEqual( frames.at( -1 ), { render, update, fps: 45 } );
 	assert.equal( inits, 1 );
+} );
+
+/** Registry keys must behave identically even when their names occur on Object.prototype. */
+test( 'scene names support prototype-related names and reject inherited missing scenes', () => {
+	const { b8, frames } = setup();
+	assert.throws( () => b8.Scene.set( 'toString' ), /does not exist/ );
+	for ( const name of [ 'toString', 'constructor', '__proto__' ] ) {
+		b8.Scene.add( name, { render() {} } );
+		b8.Scene.set( name );
+		assert.equal( b8.Scene.get(), name );
+	}
+	assert.equal( frames.length, 3 );
+	b8.Scene.reset();
+	assert.throws( () => b8.Scene.set( '__proto__' ), /does not exist/ );
 } );
 
 test( 'empty and init-only scenes do not start frame loops', () => {

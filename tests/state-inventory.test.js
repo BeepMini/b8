@@ -3,6 +3,51 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { loadEngine, plain } from './helpers/engine.js';
 
+/** Cached proxies preserve references for objects, arrays and aliases without duplicate events. */
+test( 'nested state identity stays stable across reads and proxy reassignment', () => {
+	const { b8, events } = setup();
+	b8.State.init( { player: { health: 3 }, slots: [ { count: 1 } ] } );
+	assert.equal( b8.data.player, b8.data.player );
+	assert.equal( b8.data.slots, b8.data.slots );
+	assert.equal( b8.data.slots[ 0 ], b8.data.slots[ 0 ] );
+	const player = b8.data.player;
+	b8.data.alias = player;
+	assert.equal( b8.data.alias, player );
+	events.length = 0;
+	b8.data.alias.health = 2;
+	assert.equal( player.health, 2 );
+	assert.deepEqual( events, [ { prop: 'health', value: 2 } ] );
+	b8.data.player = { health: 5 };
+	assert.notEqual( b8.data.player, player );
+	assert.equal( b8.data.player, b8.data.player );
+	b8.State.save();
+	b8.State.load();
+	assert.equal( b8.data.player, b8.data.player );
+	assert.equal( b8.data.slots[ 0 ], b8.data.slots[ 0 ] );
+} );
+
+/** Deletion events distinguish actual removals from absent or nonconfigurable properties. */
+test( 'state deletion notifies once for nested keys and array entries', () => {
+	const { b8, document } = setup();
+	b8.State.init( { player: { health: 3 }, slots: [ 'key', 'coin' ] } );
+	const changes = [];
+	// Observe raw details because JSON-based test helpers omit undefined values.
+	document.addEventListener( 'b8.stateChange', event => changes.push( event.detail ) );
+	delete b8.data.player.health;
+	delete b8.data.player.health;
+	delete b8.data.slots[ 0 ];
+	assert.equal( changes.length, 2 );
+	assert.equal( changes[ 0 ].prop, 'health' );
+	assert.equal( changes[ 0 ].value, undefined );
+	assert.equal( changes[ 1 ].prop, '0' );
+	assert.equal( 'health' in b8.data.player, false );
+	assert.equal( 0 in b8.data.slots, false );
+	assert.equal( b8.data.slots.length, 2 );
+	Object.defineProperty( b8.data.player, 'fixed', { value: 1, configurable: false } );
+	assert.equal( Reflect.deleteProperty( b8.data.player, 'fixed' ), false );
+	assert.equal( changes.length, 2 );
+} );
+
 /** Initialize the game-name storage key without invoking unrelated startup handlers. */
 function setup() {
 	const engine = loadEngine( [ 'state', 'inventory' ] );

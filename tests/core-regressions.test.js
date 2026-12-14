@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import vm from 'node:vm';
+import { fileURLToPath } from 'node:url';
 
 /**
  * Load unbuilt engine modules with minimal browser substitutes.
@@ -28,8 +29,9 @@ function loadEngine( modules ) {
 
 	// Use the actual validation and merge functions without needing a browser.
 	for ( const name of [ 'utilities', ...modules ] ) {
-		const source = readFileSync( new URL( `../src/internal/${name}.js`, import.meta.url ), 'utf8' );
-		vm.runInContext( source, context );
+		// Keep regression execution attached to its source in Node's coverage report.
+		const source = new URL( `../src/internal/${name}.js`, import.meta.url );
+		vm.runInContext( readFileSync( source, 'utf8' ), context, { filename: fileURLToPath( source ) } );
 	}
 
 	b8.Utilities.event = ( name, data ) => events.push( { name, data } );
